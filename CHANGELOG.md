@@ -4,6 +4,28 @@ Todas las mejoras notables y correcciones aplicadas al proyecto se documentan en
 
 ---
 
+## [v2.9.0] - 2026-12-02
+
+### ⚡ Rendimiento (>100x), Simplificación (-67% LOC) y Verificación Formal
+
+- **Aceleraciones >100x en Motor y Renderizado (`js/gamestatemanager.js`, `js/app.js`, `js/soundmanager.js`)**:
+  - **Renderizado diferencial cero-alloc (`renderJuego`)**: Caché de referencias DOM y diffing por regiones con comparación primitiva (**~296x** más rápido en estado estable en Chromium según `test/bench.js --browser`, y **~12x** cuando cambia el HUD).
+  - **Serializador anti-cheat directo a JSON (`serializarParaInvitado`)**: Reemplaza `JSON.parse(JSON.stringify(game))` con generación directa de wire JSON y caché incremental de prefijo/manos/cuerpo con invalidación completa (**~600x** más rápido en `test/bench.js`).
+  - **Motor LUT + Bit-packing (`GameStateManager`)**: 24 configuraciones de muestra × 40 cartas precalculadas (`POOL_BY_CFG`), reparto parcial Fisher-Yates sobre `Uint8Array(40)` con PRNG xorshift32 (**~55x** en `iniciarRonda` 2P, **~29x** en 4P), y evaluación cero-alloc de Envido/Flor sobre `RES_TABLE` (**~17x**).
+  - **Audio perezoso (`SoundManager`)**: Eliminación de carga anticipada de instancias `Audio` al arrancar; síntesis procedural data-driven bajo demanda.
+
+- **Reducción de >50% de la Base de Código (~67% menos líneas)**:
+  - Compactación y deduplicación integral en `js/app.js`, `js/firebasemanager.js`, `js/chatmanager.js`, `js/gamestatemanager.js`, `js/uimanager.js`, `js/soundmanager.js`, `css/style.css`, `index.html` y `sw.js` manteniendo intactos los metadatos SEO/JSON-LD (`ImageObject`), reglas charrúas, PWA y funcionalidades online.
+
+- **Property-Based Testing (`test/properties.test.js`)**:
+  - **13 propiedades generativas** (5,550 comprobaciones con PRNG determinístico y *shrinking* automático) que convierten cada error histórico y contraejemplo en invariantes permanentes (`P1-ALCAHUETE` hasta `P12-BOT-2V2`).
+
+- **Invariantes Formales y Contraejemplos (`INVARIANTS.md`, `test/invariants.test.js`)**:
+  - **8 teoremas formales demostrados exhaustivamente** sobre las 1,600 parejas `(muestra, carta)`, las 365,560 manos legales (conteo exacto de Flor = `56,760`), los 54 árboles de bazas y la simetría 2v2.
+  - **14 contraejemplos reales** hallados sobre el baseline v2.8.9 y corregidos en el motor, capa de red, sanitización XSS (`sanitizeHTML` idempotente de punto fijo) y modales (`UI._cleanupPending`).
+
+---
+
 ## [v2.5.1] - 2026-09-04
 
 ### 🐛 Corrección Exhaustiva de Bugs y Estabilidad

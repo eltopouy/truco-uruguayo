@@ -1,929 +1,633 @@
-/**
- * Motor lógico universal para Truco Uruguayo (1 vs 1 y 2 vs 2).
- * Maneja 2 o 4 jugadores, asientos (seats 0..3), equipos (teams 0..1),
- * reparto alternado, piezas dinámicas (con regla del Alcahuete),
- * matriz de poder, cálculo de Envido/Flor individual y por equipos,
- * y resolución de bazas y pardas.
- */
-
+// js/gamestatemanager.js — Motor lógico universal de Truco Uruguayo (1v1 y 2v2)
 const PALOS = ['Espada', 'Basto', 'Oro', 'Copa'];
-const VALORES = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12]; // Sin 8 y 9
-
-/**
- * Jerarquía de poder estándar para cartas comunes y matapuercos del Truco Uruguayo.
- */
+const VALORES = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+const PIEZAS_BASE = [2, 4, 5, 11, 10];
+const PALO_ID = { Espada: 0, Basto: 1, Oro: 2, Copa: 3 };
+const VAL_IDX = new Int8Array([-1, 0, 1, 2, 3, 4, 5, 6, -1, -1, 7, 8, 9]);
+const PIEZA_SLOT = new Int8Array([-1, -1, 0, -1, 1, 2, -1, -1, -1, -1, 4, 3, -1]);
+const PIEZA_ENV = [30, 29, 28, 27, 27];
 const PODER_ESTANDAR = {
-    'Espada_1': 20, // El Macho
-    'Basto_1': 19,  // El Bastillo
-    'Espada_7': 18, // Siete Bravo
-    'Oro_7': 17,    // Siete Bello
-    'VAL_3': 16,    // Treses
-    'VAL_2': 15,    // Doses comunes
-    'As_Falso': 14, // Ases de Copa y Oro
-    'VAL_12': 13,   // Reyes (Negras)
-    'VAL_11': 12,   // Caballos (Negras)
-    'VAL_10': 11,   // Sotas (Negras)
-    'Siete_Falso': 10, // Sietes de Basto y Copa
-    'VAL_6': 9,     // Seises
-    'VAL_5': 8,     // Cincos comunes
-    'VAL_4': 7      // Cuatros comunes
+    Espada_1: 20, Basto_1: 19, Espada_7: 18, Oro_7: 17,
+    VAL_3: 16, VAL_2: 15, As_Falso: 14, VAL_12: 13, VAL_11: 12,
+    VAL_10: 11, Siete_Falso: 10, VAL_6: 9, VAL_5: 8, VAL_4: 7
 };
+const PIEZA_NAMES = { 11: '¡El Perico! 🦜', 10: '¡La Perica! 💃', 12: '¡El Alcahuete! 👑', 2: 'El Dos de la Muestra ⭐', 4: 'El Cuatro de la Muestra ⭐', 5: 'El Cinco de la Muestra ⭐' };
+const MATA_NAMES = { Espada_1: 'El Macho (As de Espadas) 🗡️', Basto_1: 'El Bastillo (As de Bastos) 🪵', Espada_7: 'Siete Bravo (7 Espada) 🗡️', Oro_7: 'Siete Bello (7 Oro) 🟡' };
+const FIG_NAMES = { 12: 'Rey (Negra 🖤)', 11: 'Caballo (Negra 🖤)', 10: 'Sota (Negra 🖤)', 1: 'As Falso' };
+const CARD_VAL_NAMES = { 1: 'As', 2: 'Dos', 3: 'Tres', 4: 'Cuatro', 5: 'Cinco', 6: 'Seis', 7: 'Siete', 10: 'Sota', 11: 'Caballo', 12: 'Rey' };
+const CARD_PALO_NAMES = { Espada: 'Espadas', Basto: 'Bastos', Copa: 'Copas', Oro: 'Oros' };
+const TIPO_STRINGS = ['-', 'Flor Común', 'Envido Común', 'Solo (Sin Mismo Palo)', 'Flor con Pieza(s)', 'Envido con Pieza'];
 
-/**
- * Representa una carta individual de la baraja española con atributos dinámicos de ronda.
- */
 class Carta {
-    /**
-     * @param {number} valor - Número de la carta (1..7, 10..12)
-     * @param {string} palo - Palo de la carta ('Espada', 'Basto', 'Oro', 'Copa')
-     */
     constructor(valor, palo) {
         this.valor = valor;
         this.palo = palo;
-        // Atributos dinámicos calculados por ronda
         this.esPieza = false;
-        this.poder = 0; // Jerarquía en el juego (mayor es mejor)
-        this.puntosEnvido = (valor >= 10) ? 0 : valor; // Puntos naturales de envido (0 para figuras, valor para 1..7)
+        this.poder = 0;
+        this.puntosEnvido = valor >= 10 ? 0 : valor;
         this.oculto = false;
+        const pid = PALO_ID[palo], vi = (valor >= 0 && valor <= 12) ? VAL_IDX[valor] : -1;
+        this._paloId = pid !== undefined ? pid : -1;
+        this._id = (this._paloId >= 0 && vi >= 0) ? (this._paloId * 10 + vi) : -1;
+        this._bits = this._paloId >= 0 ? ((this._paloId << 6) | this.puntosEnvido) : -1;
     }
-
-    toString() {
-        return `${this.valor} de ${this.palo}`;
-    }
-
-    /**
-     * Devuelve el nombre criollo tradicional de la carta según la muestra y piezas activas.
-     * @param {string} paloMuestra 
-     * @param {Array<number>} piezasActivas 
-     * @returns {string} Nombre criollo estilizado
-     */
+    toString() { return `${this.valor} de ${this.palo}`; }
     getNombreCriollo(paloMuestra, piezasActivas) {
         if (!paloMuestra || !piezasActivas) return this.toString();
-        
-        // ¿Es una pieza de la muestra?
-        if (this.palo === paloMuestra) {
-            const indexPieza = piezasActivas.indexOf(this.valor);
-            if (indexPieza !== -1) {
-                if (this.valor === 11) return `¡El Perico! 🦜`;
-                if (this.valor === 10) return `¡La Perica! 💃`;
-                if (this.valor === 12) return `¡El Alcahuete! 👑`;
-                
-                if (this.valor === 2) return `El Dos de la Muestra ⭐`; 
-                if (this.valor === 4) return `El Cuatro de la Muestra ⭐`; 
-                if (this.valor === 5) return `El Cinco de la Muestra ⭐`; 
-            }
-        }
-        
-        // Cartas Mayores Universales (Matapuercos)
-        if (this.valor === 1 && this.palo === 'Espada') return 'El Macho (As de Espadas) 🗡️';
-        if (this.valor === 1 && this.palo === 'Basto') return 'El Bastillo (As de Bastos) 🪵';
-        if (this.valor === 7 && this.palo === 'Espada') return 'Siete Bravo (7 Espada) 🗡️';
-        if (this.valor === 7 && this.palo === 'Oro') return 'Siete Bello (7 Oro) 🟡';
-        
-        // Cartas Comunes
-        let v = this.valor.toString();
-        if (this.valor === 12) v = "Rey (Negra 🖤)";
-        if (this.valor === 11) v = "Caballo (Negra 🖤)";
-        if (this.valor === 10) v = "Sota (Negra 🖤)";
-        if (this.valor === 1) v = "As Falso";
-        
-        return `${v} de ${this.palo}`;
+        if (this.palo === paloMuestra && piezasActivas.indexOf(this.valor) !== -1 && PIEZA_NAMES[this.valor]) return PIEZA_NAMES[this.valor];
+        return MATA_NAMES[`${this.palo}_${this.valor}`] || `${FIG_NAMES[this.valor] || this.valor} de ${this.palo}`;
     }
+    static getImageUrl(c) {
+        return (c && CARD_VAL_NAMES[c.valor] && CARD_PALO_NAMES[c.palo])
+            ? `assets/cards_tatu/${CARD_VAL_NAMES[c.valor]}_de_${CARD_PALO_NAMES[c.palo]}.png`
+            : 'assets/cards_tatu/carta_reverso.png';
+    }
+}
+
+// LUTs precalculadas: 24 configuraciones de muestra x 40 cartas + tabla congelada de Envido/Flor
+const STD_POW = new Uint8Array(40);
+const CFG_PIEZAS = [], CFG_PIEZAS_JSON = [], POOL_BY_CFG = [], HIDDEN_ARR_JSON = [], RES_TABLE = [], NUM_STR = [];
+const MUESTRA_TO_CFG = new Uint8Array(40);
+const EVAL_RES = {
+    j_: Object.freeze({ ganadorMesa: 'jugador', ganadorRonda: null }),
+    jj: Object.freeze({ ganadorMesa: 'jugador', ganadorRonda: 'jugador' }),
+    o_: Object.freeze({ ganadorMesa: 'oponente', ganadorRonda: null }),
+    oo: Object.freeze({ ganadorMesa: 'oponente', ganadorRonda: 'oponente' }),
+    e_: Object.freeze({ ganadorMesa: 'empate', ganadorRonda: null }),
+    ej: Object.freeze({ ganadorMesa: 'empate', ganadorRonda: 'jugador' }),
+    eo: Object.freeze({ ganadorMesa: 'empate', ganadorRonda: 'oponente' })
+};
+
+(function initTables() {
+    const basePow = [14, 15, 16, 7, 8, 9, 10, 11, 12, 13];
+    for (let p = 0; p < 4; p++) {
+        for (let vi = 0; vi < 10; vi++) {
+            const id = p * 10 + vi, v = VALORES[vi];
+            STD_POW[id] = (v === 1 && p === 0) ? 20 : (v === 1 && p === 1) ? 19 : (v === 7 && p === 0) ? 18 : (v === 7 && p === 2) ? 17 : basePow[vi];
+            const alc = PIEZA_SLOT[v];
+            MUESTRA_TO_CFG[id] = p * 6 + (alc >= 0 ? alc : 5);
+        }
+    }
+    for (let mp = 0; mp < 4; mp++) {
+        for (let alc = 0; alc < 6; alc++) {
+            const piezas = PIEZAS_BASE.slice();
+            if (alc < 5) piezas[alc] = 12;
+            CFG_PIEZAS.push(piezas);
+            CFG_PIEZAS_JSON.push(JSON.stringify(piezas));
+            const pool = [];
+            for (let id = 0; id < 40; id++) {
+                const c = new Carta(VALORES[id % 10], PALOS[(id / 10) | 0]);
+                c.poder = STD_POW[id];
+                pool.push(c);
+            }
+            for (let slot = 0; slot < 5; slot++) {
+                const c = pool[mp * 10 + VAL_IDX[piezas[slot]]];
+                c.esPieza = true; c.poder = 100 - slot; c.puntosEnvido = PIEZA_ENV[slot];
+            }
+            for (let id = 0; id < 40; id++) {
+                const c = pool[id];
+                c._bits = (c.esPieza ? 1024 : 0) | (c._paloId << 6) | c.puntosEnvido;
+                c._json = `{"valor":${c.valor},"palo":"${c.palo}","esPieza":${c.esPieza},"poder":${c.poder},"puntosEnvido":${c.puntosEnvido}}`;
+            }
+            POOL_BY_CFG.push(pool);
+        }
+    }
+    for (let k = 0; k <= 40; k++) HIDDEN_ARR_JSON.push('[' + Array(k).fill('{"oculto":true}').join(',') + ']');
+    for (let i = 0; i <= 64; i++) NUM_STR.push(String(i));
+    for (let i = 0; i < 768; i++) RES_TABLE.push(Object.freeze({ tieneFlor: (i & 64) !== 0, puntos: i & 63, tipo: TIPO_STRINGS[i >>> 7] || '-' }));
+})();
+
+const packCard = (c) => c ? { valor: c.valor, palo: c.palo, esPieza: !!c.esPieza, poder: c.poder || 0, puntosEnvido: c.puntosEnvido || 0 } : null;
+const cardJSON = (c) => !c ? 'null' : c.oculto ? '{"oculto":true}' : (c._json || `{"valor":${c.valor},"palo":"${c.palo}","esPieza":${!!c.esPieza},"poder":${c.poder || 0},"puntosEnvido":${c.puntosEnvido || 0}}`);
+const arrCardsJSON = (a) => {
+    if (!a || !a.length) return '[]';
+    const n = a.length;
+    if (n === 3) return '[' + (a[0]._json || cardJSON(a[0])) + ',' + (a[1]._json || cardJSON(a[1])) + ',' + (a[2]._json || cardJSON(a[2])) + ']';
+    if (n === 2) return '[' + (a[0]._json || cardJSON(a[0])) + ',' + (a[1]._json || cardJSON(a[1])) + ']';
+    if (n === 1) return '[' + (a[0]._json || cardJSON(a[0])) + ']';
+    return '[' + a.map(cardJSON).join(',') + ']';
+};
+const fastStr = (s) => {
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 34 || c === 92 || c < 32) return JSON.stringify(s); }
+    return '"' + s + '"';
+};
+const bazasJSON = (rb) => !rb.length ? '[]' : rb.length === 1 ? '["' + rb[0] + '"]' : rb.length === 2 ? '["' + rb[0] + '","' + rb[1] + '"]' : '["' + rb[0] + '","' + rb[1] + '","' + rb[2] + '"]';
+function unpackCard(c) {
+    if (!c) return null;
+    if (c.oculto) { const h = new Carta(0, 'Reverso'); h.oculto = true; return h; }
+    const card = new Carta(c.valor, c.palo);
+    card.esPieza = !!c.esPieza; card.poder = c.poder || 0;
+    card.puntosEnvido = c.puntosEnvido !== undefined ? c.puntosEnvido : (c.valor >= 10 ? 0 : c.valor);
+    card._bits = card._paloId >= 0 ? ((card.esPieza ? 1024 : 0) | (card._paloId << 6) | card.puntosEnvido) : -1;
+    return card;
 }
 
 class GameStateManager {
     constructor(numJugadores = 2) {
-        this.numJugadores = (numJugadores === 4) ? 4 : 2;
-        this.mazo = [];
-        this.idRonda = 0; // Identificador único de ronda
-        this.muestra = null;
-        this.paloMuestra = null;
-        
-        // Inicialización de Jugadores (Asientos y Equipos)
-        // Seat 0: TÚ (Team 0)
-        // Seat 1: Rival 1 / Rival Mano a Mano (Team 1)
-        // Seat 2: Compañero (Team 0) [solo en 4P]
-        // Seat 3: Rival 2 (Team 1) [solo en 4P]
+        this.numJugadores = numJugadores === 4 ? 4 : 2;
+        this._rng = ((Math.random() * 0x7FFFFFFE) | 1) | 0;
+        this._deckIdx = new Uint8Array(40);
+        for (let i = 0; i < 40; i++) this._deckIdx[i] = i;
+        this._mazoLen = 0; this._mazoDirty = false; this._mazoCache = []; this._cfg = -1;
+        this.idRonda = 0; this.muestra = null; this.paloMuestra = null;
+        this.config = { limitePuntos: 30, nombreJugador: 'TÚ', nombreOponente: 'RIVAL', mostrarAyuda: false };
         this.players = [];
         this.configurarJugadores(this.numJugadores);
-        
-        // Mesa: ranuras indexadas por asiento (0..numJugadores-1)
-        this.mesa = { jugador: null, oponente: null }; // Objeto legacy
-        this.mesaSlots = new Array(this.numJugadores).fill(null);
-        
+        this.mesa = { jugador: null, oponente: null };
+        this.mesaSlots = this.numJugadores === 4 ? [null, null, null, null] : [null, null];
         this.manosGanadas = { jugador: 0, oponente: 0, empates: 0 };
-        this.registroBazas = []; // Historial visual
-        
-        this.turnoSeat = 0; // Asiento al que le toca jugar (0..3)
-        this.manoSeat = 0;  // Asiento que es Mano en la ronda (0..3)
-        this.bazaStarterSeat = 0; // Asiento que inició la baza actual (vuelve a salir en parda)
-        this.rondaTerminada = false;
-        
-        // Partido a 30 o 40 puntos
+        this.registroBazas = [];
+        this.turnoSeat = 0; this.manoSeat = 0; this.bazaStarterSeat = 0;
+        this.rondaTerminada = false; this.partidoIniciado = false; this.partidoFinalizado = false;
         this.puntosPartido = { jugador: 0, oponente: 0 };
-        this.fase = 'cantos'; // Fases: 'cantos' -> 'truco'
-        this.envidoCantado = false; // Bloquea cantar envido 2 veces por ronda
-        this.partidoIniciado = false;
-        this.partidoFinalizado = false;
-        
-        // Jerarquía y Apuestas del Truco
+        this.fase = 'cantos'; this.envidoCantado = false;
         this.apuestaTruco = { valor: 1, estado: 'nada', turnoCantar: 'ambos' };
-
-        // Ajustes Globales de la Partida
-        this.config = {
-            limitePuntos: 30,
-            nombreJugador: "TÚ",
-            nombreOponente: "RIVAL",
-            mostrarAyuda: false // Por defecto desactivado para realismo físico en las cartas (configurable en Ajustes)
-        };
-
-        // El Rey (12) actúa como comodín (Alcahuete) si la muestra es una pieza base
-        this.piezasBase = [2, 4, 5, 11, 10]; 
-        this.piezasActivas = []; // Almacena el valor de los números que son piezas en la ronda
-        
-        // Memoria para la IA (Deducción humana)
-        this.memoriaRival = {
-            puntosEnvido: null,
-            tieneFlor: false,
-            piezaProbable: null,
-            cartasJugadasRival: []
-        };
-
-        // Perfil persistente del rival durante el PARTIDO
-        this.perfilRival = {
-            frecuenciaTruco: 0,
-            bluffsDetectados: 0,
-            agresividad: 0.5,
-            totalCantos: 0
-        };
-
-        // Memoria de palos quemados para deducción probabilística
+        this.piezasBase = PIEZAS_BASE.slice(); this.piezasActivas = [];
+        this.memoriaRival = { puntosEnvido: null, tieneFlor: false, piezaProbable: null, cartasJugadasRival: [] };
+        this.perfilRival = { frecuenciaTruco: 0, bluffsDetectados: 0, agresividad: 0.5, totalCantos: 0 };
         this.memoriaPalos = { Espada: 0, Basto: 0, Oro: 0, Copa: 0 };
+        this._memDirty = false; this._bazaDirty = false; this._wirePrefixRonda = -1; this._wirePrefix = '';
     }
 
-    // --- Getters y Setters de Compatibilidad 1v1 ---
-    get manoJugador() {
-        return (this.players[0] && this.players[0].hand) ? this.players[0].hand : [];
-    }
-    set manoJugador(arr) {
-        if (!this.players[0]) this.players[0] = { id: 'p0', seat: 0, team: 0, name: 'TÚ', hand: [], initialHand: [], isBot: false };
-        this.players[0].hand = arr || [];
-    }
-
-    get manoOponente() {
-        return (this.players[1] && this.players[1].hand) ? this.players[1].hand : [];
-    }
-    set manoOponente(arr) {
-        if (!this.players[1]) this.players[1] = { id: 'p1', seat: 1, team: 1, name: 'RIVAL', hand: [], initialHand: [], isBot: true };
-        this.players[1].hand = arr || [];
-    }
-
-    get manoInicialJugador() {
-        return (this.players[0] && this.players[0].initialHand) ? this.players[0].initialHand : [];
-    }
-    set manoInicialJugador(arr) {
-        if (this.players[0]) this.players[0].initialHand = arr || [];
-    }
-
-    get manoInicialOponente() {
-        return (this.players[1] && this.players[1].initialHand) ? this.players[1].initialHand : [];
-    }
-    set manoInicialOponente(arr) {
-        if (this.players[1]) this.players[1].initialHand = arr || [];
-    }
-
-    get turno() {
-        return this.turnoSeat === 0 ? 'jugador' : 'oponente';
-    }
-    set turno(val) {
-        if (typeof val === 'number') {
-            this.turnoSeat = val % this.numJugadores;
-        } else {
-            this.turnoSeat = (val === 'jugador' || val === 0) ? 0 : 1;
+    get mazo() {
+        if (this._mazoDirty) {
+            const len = this._mazoLen, idx = this._deckIdx, pool = POOL_BY_CFG[this._cfg >= 0 ? this._cfg : 5], out = [];
+            for (let i = 0; i < len; i++) out.push(pool[idx[i]]);
+            this._mazoCache = out; this._mazoDirty = false;
         }
+        return this._mazoCache;
     }
-
-    get manoDelPartido() {
-        const team = (this.players && this.players[this.manoSeat]) ? this.players[this.manoSeat].team : (this.manoSeat % 2);
-        return team === 0 ? 'jugador' : 'oponente';
-    }
-    set manoDelPartido(val) {
-        if (typeof val === 'number') {
-            this.manoSeat = val % this.numJugadores;
-        } else {
-            this.manoSeat = (val === 'jugador' || val === 0) ? 0 : 1;
-        }
-    }
+    set mazo(a) { this._mazoCache = a || []; this._mazoLen = this._mazoCache.length; this._mazoDirty = false; }
+    get manoJugador() { return this.players[0] ? this.players[0].hand : []; }
+    set manoJugador(a) { if (this.players[0]) this.players[0].hand = a || []; }
+    get manoOponente() { return this.players[1] ? this.players[1].hand : []; }
+    set manoOponente(a) { if (this.players[1]) this.players[1].hand = a || []; }
+    get manoInicialJugador() { return this.players[0] ? this.players[0].initialHand : []; }
+    set manoInicialJugador(a) { if (this.players[0]) this.players[0].initialHand = a || []; }
+    get manoInicialOponente() { return this.players[1] ? this.players[1].initialHand : []; }
+    set manoInicialOponente(a) { if (this.players[1]) this.players[1].initialHand = a || []; }
+    get turno() { return this.turnoSeat === 0 ? 'jugador' : 'oponente'; }
+    set turno(v) { this.turnoSeat = typeof v === 'number' ? v % this.numJugadores : ((v === 'jugador' || v === 0) ? 0 : 1); }
+    get manoDelPartido() { const t = this.players && this.players[this.manoSeat] ? this.players[this.manoSeat].team : (this.manoSeat & 1); return t === 0 ? 'jugador' : 'oponente'; }
+    set manoDelPartido(v) { this.manoSeat = typeof v === 'number' ? v % this.numJugadores : ((v === 'jugador' || v === 0) ? 0 : 1); }
 
     configurarJugadores(num = 2) {
-        this.numJugadores = (num === 4) ? 4 : 2;
-        this.mesaSlots = new Array(this.numJugadores).fill(null);
-        
-        if (this.numJugadores === 4) {
-            this.players = [
-                { id: 'p0', seat: 0, team: 0, name: this.config?.nombreJugador || 'TÚ', hand: [], initialHand: [], isBot: false },
-                { id: 'p1', seat: 1, team: 1, name: 'Rival Derecha', hand: [], initialHand: [], isBot: true },
-                { id: 'p2', seat: 2, team: 0, name: 'Compañero', hand: [], initialHand: [], isBot: true },
-                { id: 'p3', seat: 3, team: 1, name: 'Rival Izquierda', hand: [], initialHand: [], isBot: true }
-            ];
-        } else {
-            this.players = [
-                { id: 'p0', seat: 0, team: 0, name: this.config?.nombreJugador || 'TÚ', hand: [], initialHand: [], isBot: false },
-                { id: 'p1', seat: 1, team: 1, name: this.config?.nombreOponente || 'RIVAL', hand: [], initialHand: [], isBot: true }
-            ];
-        }
+        this.numJugadores = num === 4 ? 4 : 2;
+        this.mesaSlots = this.numJugadores === 4 ? [null, null, null, null] : [null, null];
+        const names = this.numJugadores === 4
+            ? [this.config.nombreJugador || 'TÚ', 'Rival Derecha', 'Compañero', 'Rival Izquierda']
+            : [this.config.nombreJugador || 'TÚ', this.config.nombreOponente || 'RIVAL'];
+        this.players = names.map((name, s) => ({ id: 'p' + s, seat: s, team: s & 1, name, hand: [], initialHand: [], isBot: s > 0 }));
     }
 
-    crearMazo() {
-        this.mazo = [];
-        for (let palo of PALOS) {
-            for (let valor of VALORES) {
-                this.mazo.push(new Carta(valor, palo));
-            }
-        }
-    }
-
+    crearMazo() { for (let i = 0; i < 40; i++) this._deckIdx[i] = i; this._mazoLen = 40; this._mazoDirty = true; }
     mezclarMazo() {
-        for (let i = this.mazo.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [this.mazo[i], this.mazo[j]] = [this.mazo[j], this.mazo[i]];
+        const idx = this._deckIdx; let x = this._rng;
+        for (let i = this._mazoLen - 1; i > 0; i--) {
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            const j = ((x & 0xFFFF) * (i + 1)) >>> 16, t = idx[i]; idx[i] = idx[j]; idx[j] = t;
         }
+        this._rng = x || 1; this._mazoDirty = true;
     }
 
     iniciarRonda() {
+        const n = this.numJugadores, idx = this._deckIdx, players = this.players;
         this.idRonda++;
-        if (this.partidoIniciado) {
-            // Rotación cíclica de la Mano alrededor de la mesa
-            this.manoSeat = (this.manoSeat + 1) % this.numJugadores;
+        let mano = 0;
+        if (this.partidoIniciado) { mano = this.manoSeat + 1; if (mano >= n) mano = 0; this.manoSeat = mano; }
+        else { this.partidoIniciado = true; this.partidoFinalizado = false; this.manoSeat = 0; }
+
+        let x = this._rng, j, mId;
+        if (n === 2) {
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            j = ((x & 0xFFFF) * 40) >>> 16; const v0 = idx[j]; idx[j] = idx[39]; idx[39] = v0;
+            j = ((x >>> 16) * 39) >>> 16; const v1 = idx[j]; idx[j] = idx[38]; idx[38] = v1;
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            j = ((x & 0xFFFF) * 38) >>> 16; const v2 = idx[j]; idx[j] = idx[37]; idx[37] = v2;
+            j = ((x >>> 16) * 37) >>> 16; const v3 = idx[j]; idx[j] = idx[36]; idx[36] = v3;
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            j = ((x & 0xFFFF) * 36) >>> 16; const v4 = idx[j]; idx[j] = idx[35]; idx[35] = v4;
+            j = ((x >>> 16) * 35) >>> 16; const v5 = idx[j]; idx[j] = idx[34]; idx[34] = v5;
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            j = ((x & 0xFFFF) * 34) >>> 16; mId = idx[j]; idx[j] = idx[33]; idx[33] = mId;
+            this._mazoLen = 33;
+            const cfg = MUESTRA_TO_CFG[mId], pool = POOL_BY_CFG[cfg], mu = pool[mId];
+            this._cfg = cfg; this.muestra = mu; this.paloMuestra = mu.palo; this.piezasActivas = CFG_PIEZAS[cfg];
+            const pA = players[mano], pB = players[1 - mano];
+            const hA = pA.hand, iA = pA.initialHand, hB = pB.hand, iB = pB.initialHand;
+            const c0 = pool[v0], c1 = pool[v1], c2 = pool[v2], c3 = pool[v3], c4 = pool[v4], c5 = pool[v5];
+            if (hA.length === 3) { hA[0] = c0; hA[1] = c2; hA[2] = c4; } else { while (hA.length) hA.pop(); hA.push(c0, c2, c4); }
+            if (hB.length === 3) { hB[0] = c1; hB[1] = c3; hB[2] = c5; } else { while (hB.length) hB.pop(); hB.push(c1, c3, c5); }
+            iA[0] = c0; iA[1] = c2; iA[2] = c4; iB[0] = c1; iB[1] = c3; iB[2] = c5;
         } else {
-            this.partidoIniciado = true;
-            this.partidoFinalizado = false;
-            this.manoSeat = 0;
-        }
-
-        this.crearMazo();
-        this.mezclarMazo();
-
-        // Resetear mesa y bazas
-        this.mesa = { jugador: null, oponente: null };
-        this.mesaSlots = new Array(this.numJugadores).fill(null);
-        this.manosGanadas = { jugador: 0, oponente: 0, empates: 0 };
-        this.registroBazas = [];
-        this.rondaTerminada = false;
-        this.turnoSeat = this.manoSeat; // Empieza el Mano
-        this.bazaStarterSeat = this.manoSeat;
-        this.fase = 'cantos';
-        this.envidoCantado = false;
-        
-        // Resetear memoria de la IA para la nueva ronda
-        this.memoriaRival = {
-            puntosEnvido: null,
-            tieneFlor: false,
-            piezaProbable: null,
-            cartasJugadasRival: []
-        };
-        this.memoriaPalos = { Espada: 0, Basto: 0, Oro: 0, Copa: 0 };
-        
-        // Formato inicial de apuesta 'no cantada = 1 pt'
-        this.apuestaTruco = { valor: 1, estado: 'nada', turnoCantar: 'ambos' };
-
-        // Limpiar manos de todos los jugadores
-        this.players.forEach(p => {
-            p.hand = [];
-            p.initialHand = [];
-        });
-
-        // Reparto de 3 cartas a cada jugador (una a una, en orden a partir del Mano)
-        for (let round = 0; round < 3; round++) {
-            for (let s = 0; s < this.numJugadores; s++) {
-                const targetSeat = (this.manoSeat + s) % this.numJugadores;
-                const card = this.mazo.pop();
-                if (card && this.players[targetSeat]) {
-                    this.players[targetSeat].hand.push(card);
-                }
+            for (let i = 39; i >= 28; i -= 2) {
+                x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+                j = ((x & 0xFFFF) * (i + 1)) >>> 16; let t = idx[i]; idx[i] = idx[j]; idx[j] = t;
+                j = ((x >>> 16) * i) >>> 16; t = idx[i - 1]; idx[i - 1] = idx[j]; idx[j] = t;
+            }
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            j = ((x & 0xFFFF) * 28) >>> 16; mId = idx[j]; idx[j] = idx[27]; idx[27] = mId;
+            this._mazoLen = 27;
+            const cfg = MUESTRA_TO_CFG[mId], pool = POOL_BY_CFG[cfg], mu = pool[mId];
+            this._cfg = cfg; this.muestra = mu; this.paloMuestra = mu.palo; this.piezasActivas = CFG_PIEZAS[cfg];
+            for (let s = 0; s < 4; s++) {
+                const p = players[(mano + s) & 3], h = p.hand, ih = p.initialHand;
+                const a = pool[idx[39 - s]], b = pool[idx[35 - s]], c = pool[idx[31 - s]];
+                if (h.length === 3) { h[0] = a; h[1] = b; h[2] = c; } else { while (h.length) h.pop(); h.push(a, b, c); }
+                ih[0] = a; ih[1] = b; ih[2] = c;
             }
         }
+        this._rng = x || 1; this._mazoDirty = true;
+        this.turnoSeat = mano; this.bazaStarterSeat = mano;
 
-        // Carta de la Muestra
-        this.muestra = this.mazo.pop();
-        this.paloMuestra = this.muestra ? this.muestra.palo : null;
-
-        // Definir cuáles son las piezas matemáticas de esta mano
-        this.definirPiezas();
-
-        // Actualizar la jerarquía (poder) y puntos de envido para la muestra y todas las cartas repartidas
-        const todasLasCartas = [];
-        if (this.muestra) todasLasCartas.push(this.muestra);
-        this.players.forEach(p => todasLasCartas.push(...p.hand));
-        this.actualizarMatrizDePoder(...todasLasCartas);
-
-        // Guardar copia inmutable de las manos para cantos desfasados de Envido/Flor
-        this.players.forEach(p => {
-            p.initialHand = [...p.hand];
-        });
+        if (this._bazaDirty) {
+            const sl = this.mesaSlots, rb = this.registroBazas;
+            sl[0] = null; sl[1] = null; if (n === 4) { sl[2] = null; sl[3] = null; }
+            this.mesa.jugador = null; this.mesa.oponente = null;
+            this.manosGanadas.jugador = 0; this.manosGanadas.oponente = 0; this.manosGanadas.empates = 0;
+            while (rb.length) rb.pop();
+            this.rondaTerminada = false; this.fase = 'cantos'; this.envidoCantado = false;
+            this.apuestaTruco.valor = 1; this.apuestaTruco.estado = 'nada'; this.apuestaTruco.turnoCantar = 'ambos';
+            this._bazaDirty = false;
+        }
+        if (this._memDirty) {
+            const mr = this.memoriaRival, mp = this.memoriaPalos;
+            mr.puntosEnvido = null; mr.tieneFlor = false; mr.piezaProbable = null;
+            if (mr.cartasJugadasRival.length) mr.cartasJugadasRival = [];
+            mp.Espada = 0; mp.Basto = 0; mp.Oro = 0; mp.Copa = 0;
+            this._memDirty = false;
+        }
     }
 
     definirPiezas() {
-        if (this.muestra) {
-            this.paloMuestra = this.muestra.palo;
+        const id = this.muestra ? this.muestra._id : -1, cfg = id >= 0 ? MUESTRA_TO_CFG[id] : -1;
+        this.paloMuestra = this.muestra ? this.muestra.palo : null;
+        this._cfg = cfg;
+        this.piezasActivas = (cfg >= 0 ? CFG_PIEZAS[cfg] : PIEZAS_BASE).slice();
+    }
+
+    actualizarMatrizDePoder() {
+        const len = arguments.length, cfg = this._cfg, pa = this.piezasActivas, paloM = this.paloMuestra;
+        const fast = cfg >= 0 && paloM === PALOS[(cfg / 6) | 0] && pa.length === 5 &&
+            pa[0] === CFG_PIEZAS[cfg][0] && pa[1] === CFG_PIEZAS[cfg][1] && pa[2] === CFG_PIEZAS[cfg][2] && pa[3] === CFG_PIEZAS[cfg][3] && pa[4] === CFG_PIEZAS[cfg][4];
+        if (fast) {
+            const pool = POOL_BY_CFG[cfg];
+            for (let i = 0; i < len; i++) {
+                const c = arguments[i]; if (!c) continue;
+                const id = c._id >= 0 ? c._id : (PALO_ID[c.palo] * 10 + VAL_IDX[c.valor]);
+                if (id >= 0 && id < 40) { const r = pool[id]; c.esPieza = r.esPieza; c.poder = r.poder; c.puntosEnvido = r.puntosEnvido; c._bits = r._bits; }
+            }
+            return;
         }
-        // Por defecto, las piezas son los valores bases del palo de la muestra
-        this.piezasActivas = [...this.piezasBase];
-
-        // REGLA DEL ALCAHUETE
-        // Si la muestra es una de las piezas base, el 12 de ese palo toma su lugar natural
-        if (this.muestra) {
-            const indexAlcahuete = this.piezasActivas.indexOf(this.muestra.valor);
-            if (indexAlcahuete !== -1) {
-                this.piezasActivas[indexAlcahuete] = 12;
-            }
+        for (let i = 0; i < len; i++) {
+            const c = arguments[i]; if (!c) continue;
+            const s = c.palo === paloM ? pa.indexOf(c.valor) : -1;
+            c.esPieza = s >= 0;
+            c.poder = s >= 0 ? (100 - s) : this.obtenerPoderEstandar(c);
+            c.puntosEnvido = s >= 0 ? PIEZA_ENV[s] : (c.valor >= 10 ? 0 : c.valor);
+            const pid = c._paloId >= 0 ? c._paloId : PALO_ID[c.palo];
+            c._bits = pid !== undefined ? ((c.esPieza ? 1024 : 0) | (pid << 6) | c.puntosEnvido) : -1;
         }
     }
 
-    actualizarMatrizDePoder(...cartas) {
-        // Resetea y define dinámicamente el poder y propiedades de cada carta repartida
-        cartas.forEach(carta => {
-            if (!carta) return;
-            carta.esPieza = false;
-            carta.poder = this.obtenerPoderEstandar(carta);
-            carta.puntosEnvido = carta.valor >= 10 ? 0 : carta.valor; // Figuras = 0, resto = su número
-
-            if (carta.palo === this.paloMuestra) {
-                const indexPieza = this.piezasActivas.indexOf(carta.valor);
-                if (indexPieza !== -1) {
-                    carta.esPieza = true;
-                    // Las piezas tienen un poder inmensamente superior al truco estándar
-                    // El índice 0 (Generalmente el 2) es la carta más fuerte
-                    carta.poder = 100 - indexPieza; 
-                    
-                    // Asignación de Puntos de Envido según puesto de Pieza (2=30, 4=29, 5=28, 11=27, 10=27)
-                    if (indexPieza === 0) carta.puntosEnvido = 30;
-                    else if (indexPieza === 1) carta.puntosEnvido = 29;
-                    else if (indexPieza === 2) carta.puntosEnvido = 28;
-                    else carta.puntosEnvido = 27; // Perico y Perica
-                }
-            }
-        });
+    obtenerPoderEstandar(c) {
+        if (!c) return 0;
+        if (c._id >= 0) return STD_POW[c._id];
+        const pid = PALO_ID[c.palo], vi = (c.valor >= 0 && c.valor <= 12) ? VAL_IDX[c.valor] : -1;
+        return (pid !== undefined && vi >= 0) ? STD_POW[pid * 10 + vi] : 0;
     }
 
-    /**
-     * Devuelve el poder numérico estándar de una carta común o matapuerco (sin considerar piezas).
-     * @param {Carta} carta 
-     * @returns {number} Nivel de poder
-     */
-    obtenerPoderEstandar(carta) {
-        if (!carta) return 0;
-        // Jerarquía normal del truco (sin pensar en piezas)
-        if (carta.valor === 1 && carta.palo === 'Espada') return PODER_ESTANDAR['Espada_1'];
-        if (carta.valor === 1 && carta.palo === 'Basto') return PODER_ESTANDAR['Basto_1'];
-        if (carta.valor === 7 && carta.palo === 'Espada') return PODER_ESTANDAR['Espada_7'];
-        if (carta.valor === 7 && carta.palo === 'Oro') return PODER_ESTANDAR['Oro_7'];
-        if (carta.valor === 3) return PODER_ESTANDAR['VAL_3'];
-        if (carta.valor === 2) return PODER_ESTANDAR['VAL_2'];
-        if (carta.valor === 1 && (carta.palo === 'Copa' || carta.palo === 'Oro')) return PODER_ESTANDAR['As_Falso'];
-        if (carta.valor === 12) return PODER_ESTANDAR['VAL_12'];
-        if (carta.valor === 11) return PODER_ESTANDAR['VAL_11'];
-        if (carta.valor === 10) return PODER_ESTANDAR['VAL_10'];
-        if (carta.valor === 7 && (carta.palo === 'Basto' || carta.palo === 'Copa')) return PODER_ESTANDAR['Siete_Falso'];
-        if (carta.valor === 6) return PODER_ESTANDAR['VAL_6'];
-        if (carta.valor === 5) return PODER_ESTANDAR['VAL_5'];
-        if (carta.valor === 4) return PODER_ESTANDAR['VAL_4'];
-        return 0;
-    }
-
-    /**
-     * Calcula los puntos de Envido y determina si una mano tiene Flor según el reglamento uruguayo.
-     * @param {Array<Carta>} mano - Las 3 cartas del jugador
-     * @returns {{tieneFlor: boolean, puntos: number, tipo: string}} Resultado del cálculo
-     */
-    calcularPuntosEnvidoFlor(mano) {
-        if (!mano || mano.length === 0) return { tieneFlor: false, puntos: 0, tipo: '-' };
-        
-        let piezas = mano.filter(c => c && c.esPieza);
-        piezas.sort((a, b) => b.puntosEnvido - a.puntosEnvido); // Ordenadas de mejor a peor pieza
-        
-        let comunes = mano.filter(c => c && !c.esPieza);
-
-        let tieneFlor = false;
-        let puntosEnvido = 0;
-        let tipoCalculo = '';
-
-        // -- CHEQUEO DE FLOR (Obligatoria en Truco Uruguayo) --
-        // Condición 1: Tres cartas del mismo palo
-        if (mano.length === 3 && mano[0].palo === mano[1].palo && mano[1].palo === mano[2].palo) tieneFlor = true;
-        // Condición 2: Dos piezas
-        if (piezas.length >= 2) tieneFlor = true;
-        // Condición 3: Una pieza + dos cartas del mismo palo (no necesario que sean del palo de la pieza)
-        if (piezas.length === 1 && comunes.length >= 2 && comunes[0].palo === comunes[1].palo) tieneFlor = true;
-
-        // -- CÁLCULO DE PUNTOS --
-        if (piezas.length > 0) {
-            let maxPieza = piezas[0].puntosEnvido;
-            
-            if (tieneFlor) {
-                // Cálculo especial para la Flor con Pieza(s)
-                puntosEnvido = maxPieza;
-                
-                // Si hay más piezas, suman solo la unidad (regla uruguaya de resto de piezas)
-                for (let i = 1; i < piezas.length; i++) {
-                    puntosEnvido += (piezas[i].puntosEnvido % 10);
+    _evalHandFast(mano) {
+        if (!mano || !mano.length) return 0;
+        if (mano.length === 3) {
+            const c0 = mano[0], c1 = mano[1], c2 = mano[2];
+            if (c0 && c1 && c2) {
+                const b0 = c0._bits, b1 = c1._bits, b2 = c2._bits;
+                let np, e0, e1, e2, s0, s1, s2, p0, p1;
+                if (b0 >= 0 && b1 >= 0 && b2 >= 0) {
+                    np = (b0 + b1 + b2) >>> 10;
+                    e0 = b0 & 63; e1 = b1 & 63; e2 = b2 & 63;
+                    s0 = b0 & 192; s1 = b1 & 192; s2 = b2 & 192;
+                    p0 = b0 & 1024; p1 = b1 & 1024;
+                } else {
+                    p0 = c0.esPieza ? 1 : 0; p1 = c1.esPieza ? 1 : 0; np = p0 + p1 + (c2.esPieza ? 1 : 0);
+                    e0 = c0.puntosEnvido !== undefined ? c0.puntosEnvido : (c0.valor >= 10 ? 0 : c0.valor);
+                    e1 = c1.puntosEnvido !== undefined ? c1.puntosEnvido : (c1.valor >= 10 ? 0 : c1.valor);
+                    e2 = c2.puntosEnvido !== undefined ? c2.puntosEnvido : (c2.valor >= 10 ? 0 : c2.valor);
+                    s0 = PALO_ID[c0.palo]; s1 = PALO_ID[c1.palo]; s2 = PALO_ID[c2.palo];
                 }
-                
-                // Además, suman TODAS las cartas comunes que tengas (figuras no-pieza valen 0)
-                comunes.forEach(c => {
-                    puntosEnvido += c.puntosEnvido;
-                });
-                
-                tipoCalculo = 'Flor con Pieza(s)';
-            } else {
-                // Es Solo ENVIDO: la Pieza + la carta SUELTA más alta de las restantes.
-                let ptsAdicionales = 0;
-                
-                if (piezas.length >= 2) {
-                    ptsAdicionales = piezas[1].puntosEnvido % 10;
-                } else if (comunes.length > 0) {
-                    ptsAdicionales = Math.max(...comunes.map(c => c.puntosEnvido));
+                if (np === 0) {
+                    if (s0 === s1) return s1 === s2 ? (192 | (20 + e0 + e1 + e2)) : (256 | (20 + e0 + e1));
+                    if (s0 === s2) return 256 | (20 + e0 + e2);
+                    if (s1 === s2) return 256 | (20 + e1 + e2);
+                    return 384 | (e0 > e1 ? (e0 > e2 ? e0 : e2) : (e1 > e2 ? e1 : e2));
                 }
-                
-                puntosEnvido = maxPieza + ptsAdicionales;
-                tipoCalculo = 'Envido con Pieza';
-            }
-        } else {
-            // Sin Piezas (Envido Común y Flor Común)
-            let gruposPalo = {};
-            comunes.forEach(c => {
-                if (!gruposPalo[c.palo]) gruposPalo[c.palo] = [];
-                gruposPalo[c.palo].push(c);
-            });
-
-            for (let palo in gruposPalo) {
-                let grupo = gruposPalo[palo];
-                if (grupo.length >= 2) {
-                    grupo.sort((a, b) => b.puntosEnvido - a.puntosEnvido);
-                    
-                    let ptos = 20 + grupo[0].puntosEnvido + grupo[1].puntosEnvido;
-                    
-                    // Si es Flor común de ese palo, sumamos la tercera carta también
-                    if (tieneFlor && grupo.length === 3) {
-                        ptos += grupo[2].puntosEnvido;
-                    }
-                    
-                    if (ptos > puntosEnvido) puntosEnvido = ptos;
-                    tipoCalculo = tieneFlor ? 'Flor Común' : 'Envido Común';
+                if (np === 1) {
+                    let ep, a, b, sa, sb;
+                    if (p0) { ep = e0; a = e1; b = e2; sa = s1; sb = s2; }
+                    else if (p1) { ep = e1; a = e0; b = e2; sa = s0; sb = s2; }
+                    else { ep = e2; a = e0; b = e1; sa = s0; sb = s1; }
+                    return sa === sb ? (576 | (ep + a + b)) : (640 | (ep + (a > b ? a : b)));
                 }
-            }
-
-            // Si no tiene nada combinable (cartas de diferente palo y sin piezas) -> Envido 'Ciego'
-            if (puntosEnvido === 0) {
-                puntosEnvido = Math.max(...comunes.map(c => c.puntosEnvido));
-                tipoCalculo = 'Solo (Sin Mismo Palo)';
+                if (np === 2) {
+                    let a, b, c;
+                    if (!p0) { c = e0; a = e1; b = e2; } else if (!p1) { c = e1; a = e0; b = e2; } else { c = e2; a = e0; b = e1; }
+                    return 576 | ((a >= b ? a + (b - 20) : b + (a - 20)) + c);
+                }
+                let mx = e0, r1 = e1, r2 = e2;
+                if (e1 > mx) { mx = e1; r1 = e0; r2 = e2; }
+                if (e2 > mx) { mx = e2; r1 = e0; r2 = e1; }
+                return 576 | (mx + (r1 - 20) + (r2 - 20));
             }
         }
-
-        return { tieneFlor, puntos: puntosEnvido, tipo: tipoCalculo };
+        let np = 0, nc = 0, maxP = 0, sumRest = 0, sumC = 0, maxC = 0, c0 = null, c1 = null;
+        for (let i = 0; i < mano.length; i++) {
+            const c = mano[i]; if (!c) continue;
+            const e = c.puntosEnvido !== undefined ? c.puntosEnvido : (c.valor >= 10 ? 0 : c.valor);
+            if (c.esPieza) { np++; if (e > maxP) { if (maxP) sumRest += maxP % 10; maxP = e; } else sumRest += e % 10; }
+            else { if (nc === 0) c0 = c; else if (nc === 1) c1 = c; nc++; sumC += e; if (e > maxC) maxC = e; }
+        }
+        if (!(np + nc)) return 0;
+        if (np > 0) return (np >= 2 || (nc >= 2 && c0.palo === c1.palo)) ? (576 | (maxP + sumRest + sumC)) : (640 | (maxP + maxC));
+        return (nc === 2 && c0.palo === c1.palo) ? (256 | (20 + sumC)) : (384 | maxC);
     }
 
-    /**
-     * Calcula el mejor puntaje de Envido/Flor de un equipo (Team 0 o Team 1),
-     * permitiendo que en 2 vs 2 cuente el puntaje del jugador con mejor mano.
-     * @param {number} team - 0 (Tú / Compañero) o 1 (Rivales)
-     * @returns {{puntos: number, jugador: Object|null, tieneFlor: boolean, tipo: string}}
-     */
+    calcularPuntosEnvidoFlor(mano) { return RES_TABLE[this._evalHandFast(mano)]; }
+
     calcularMejorEnvidoEquipo(team = 0) {
-        let maxPuntos = 0;
-        let mejorJugador = null;
-        let tieneFlor = false;
-        let tipo = '-';
-
-        if (!Array.isArray(this.players)) {
-            return { puntos: 0, jugador: null, tieneFlor: false, tipo: '-' };
+        const ps = this.players;
+        if (!Array.isArray(ps)) return { puntos: 0, mejorPuntaje: 0, jugador: null, mejorSeat: null, tieneFlor: false, tipo: '-' };
+        let bEP = -1, bEPl = null, bEPk = 0, bFP = -1, bFPl = null, bFPk = 0;
+        for (let i = 0; i < ps.length; i++) {
+            const p = ps[i]; if (!p || p.team !== team) continue;
+            const pk = this._evalHandFast((p.initialHand && p.initialHand.length) ? p.initialHand : p.hand), pts = pk & 63;
+            if (pk & 64) { if (pts > bFP) { bFP = pts; bFPl = p; bFPk = pk; } }
+            else if (pts > bEP) { bEP = pts; bEPl = p; bEPk = pk; }
         }
-
-        this.players.forEach(p => {
-            if (p && p.team === team) {
-                const mano = (p.initialHand && p.initialHand.length > 0) ? p.initialHand : (p.hand || []);
-                const calc = this.calcularPuntosEnvidoFlor(mano);
-                if (calc.tieneFlor) tieneFlor = true;
-                if (calc.puntos > maxPuntos) {
-                    maxPuntos = calc.puntos;
-                    mejorJugador = p;
-                    tipo = calc.tipo;
-                }
-            }
-        });
-
-        return { 
-            puntos: maxPuntos, 
-            mejorPuntaje: maxPuntos,
-            jugador: mejorJugador, 
-            mejorSeat: mejorJugador ? mejorJugador.seat : null,
-            tieneFlor, 
-            tipo 
-        };
+        const fl = bFPl !== null, pl = fl ? bFPl : bEPl, pk = fl ? bFPk : bEPk, pts = pl ? (pk & 63) : 0;
+        return { puntos: pts, mejorPuntaje: pts, jugador: pl, mejorSeat: pl ? pl.seat : null, tieneFlor: fl, tipo: TIPO_STRINGS[pk >>> 7] || '-' };
     }
 
-    /**
-     * Calcula los puntos en juego de la Falta Envido (los que le faltan al puntero para ganar el partido).
-     * @returns {number} Puntos que otorga la falta envido
-     */
     calcPuntosFalta() {
-        // En Uruguay: "Falta envido son los puntos que le faltan al equipo que va primero para terminar el partido".
-        const maxPts = Math.max(this.puntosPartido.jugador, this.puntosPartido.oponente);
-        const ptsFalta = this.config.limitePuntos - maxPts;
-        return ptsFalta > 0 ? ptsFalta : 1; // Mínimo 1 punto
+        const d = this.config.limitePuntos - Math.max(this.puntosPartido.jugador, this.puntosPartido.oponente);
+        return d > 0 ? d : 1;
     }
 
-    // --- LÓGICA DE JUEGO EN MESA (TRUCO) ---
-
-    /**
-     * Ejecuta la jugada de una carta a la mesa por parte de un asiento o jugador.
-     * @param {number|string} quienOrSeat - Número de asiento (0..3) o 'jugador'/'oponente'
-     * @param {number} indexCarta - Índice de la carta en la mano del jugador
-     * @returns {Carta|boolean} La carta jugada o false si no era su turno/inválido
-     */
-    jugarCarta(quienOrSeat, indexCarta) {
+    jugarCarta(quien, idx) {
         if (this.rondaTerminada) return false;
-
-        let seat = 0;
-        if (typeof quienOrSeat === 'number') {
-            seat = quienOrSeat;
-        } else if (quienOrSeat === 'jugador') {
-            seat = 0;
-        } else if (quienOrSeat === 'oponente') {
-            seat = 1;
-        }
-
-        if (this.turnoSeat !== seat) return false;
-        const player = this.players[seat];
-        if (!player || !player.hand || player.hand.length <= indexCarta) return false;
-
-        // Si tiran carta, se quema la fase de cantos silenciosamente
+        const seat = typeof quien === 'number' ? (((quien | 0) === quien && quien >= 0 && quien < this.numJugadores) ? quien : -1)
+            : quien === 'jugador' ? 0 : quien === 'oponente' ? 1 : -1;
+        if (seat < 0 || this.turnoSeat !== seat || this.mesaSlots[seat] !== null) return false;
+        const p = this.players[seat];
+        if (!p || !p.hand || typeof idx !== 'number' || (idx | 0) !== idx || idx < 0 || idx >= p.hand.length) return false;
         if (this.fase === 'cantos') this.fase = 'truco';
+        this._bazaDirty = true;
 
-        const carta = player.hand.splice(indexCarta, 1)[0];
-        this.mesaSlots[seat] = carta;
+        const h = p.hand, c = h[idx], last = h.length - 1;
+        if (idx === 0) { if (last >= 1) h[0] = h[1]; if (last === 2) h[1] = h[2]; }
+        else if (idx === 1 && last === 2) h[1] = h[2];
+        else if (idx < last) { for (let i = idx; i < last; i++) h[i] = h[i + 1]; }
+        h.pop();
+        this.mesaSlots[seat] = c;
 
-        // Mantener compatibilidad con mesa legacy
         if (seat === 0) {
-            this.mesa.jugador = carta;
-            this.registrarAccionRival('carta', carta);
-        } else if (seat === 1) {
-            this.mesa.oponente = carta;
-        }
-
-        // Pasar turno al siguiente asiento en orden
-        this.turnoSeat = (seat + 1) % this.numJugadores;
-
-        return carta;
+            this.mesa.jugador = c;
+            if (c) { const id = c._paloId; if (id === 0) this.memoriaPalos.Espada++; else if (id === 1) this.memoriaPalos.Basto++; else if (id === 2) this.memoriaPalos.Oro++; else if (id === 3) this.memoriaPalos.Copa++; this._memDirty = true; }
+        } else if (seat === 1) this.mesa.oponente = c;
+        this.turnoSeat = (seat + 1) < this.numJugadores ? (seat + 1) : 0;
+        return c;
     }
 
-    /**
-     * Evalúa las cartas jugadas en la mesa en la baza actual y determina el ganador de la baza o ronda.
-     * @returns {{ganadorMesa: string, ganadorRonda: string|null}|null} Resultado de la mesa
-     */
     evaluarMesa() {
-        // Sincronizar mesa legacy si fue asignada directamente como propiedad
-        if (this.mesa) {
-            if (this.mesa.jugador && !this.mesaSlots[0]) this.mesaSlots[0] = this.mesa.jugador;
-            if (this.mesa.oponente && !this.mesaSlots[1]) this.mesaSlots[1] = this.mesa.oponente;
-        }
-
-        // Verificar que todos los jugadores activos hayan tirado carta en la baza
-        const cartasJugadas = this.mesaSlots.filter(c => c !== null);
-        if (cartasJugadas.length < this.numJugadores) return null; // Faltan jugar
-
-        // Determinar la carta más alta de cada equipo
-        let maxPoderTeam0 = -1;
-        let maxSeatTeam0 = -1;
-        let maxPoderTeam1 = -1;
-        let maxSeatTeam1 = -1;
-
-        for (let seat = 0; seat < this.numJugadores; seat++) {
-            const carta = this.mesaSlots[seat];
-            if (!carta) continue;
-            const team = this.players[seat].team;
-
-            if (team === 0) {
-                if (carta.poder > maxPoderTeam0) {
-                    maxPoderTeam0 = carta.poder;
-                    maxSeatTeam0 = seat;
-                }
-            } else {
-                if (carta.poder > maxPoderTeam1) {
-                    maxPoderTeam1 = carta.poder;
-                    maxSeatTeam1 = seat;
-                }
+        if (this.rondaTerminada) return null;
+        const sl = this.mesaSlots, n = this.numJugadores;
+        if (this.mesa) { if (this.mesa.jugador && !sl[0]) sl[0] = this.mesa.jugador; if (this.mesa.oponente && !sl[1]) sl[1] = this.mesa.oponente; }
+        const starter = (typeof this.bazaStarterSeat === 'number' && this.bazaStarterSeat >= 0 && this.bazaStarterSeat < n) ? this.bazaStarterSeat : this.manoSeat;
+        let max0 = -1, seat0 = -1, max1 = -1, seat1 = -1;
+        if (n === 2) {
+            const c0 = sl[0], c1 = sl[1]; if (!c0 || !c1) return null;
+            max0 = c0.poder; seat0 = 0; max1 = c1.poder; seat1 = 1; sl[0] = null; sl[1] = null;
+        } else {
+            if (!sl[0] || !sl[1] || !sl[2] || !sl[3]) return null;
+            for (let k = 0; k < 4; k++) {
+                const s = (starter + k) & 3, c = sl[s];
+                if ((s & 1) === 0) { if (c.poder > max0) { max0 = c.poder; seat0 = s; } }
+                else { if (c.poder > max1) { max1 = c.poder; seat1 = s; } }
+                sl[s] = null;
             }
         }
+        this.mesa.jugador = null; this.mesa.oponente = null; this._bazaDirty = true;
 
-        let ganador = null; // 'jugador' (Team 0), 'oponente' (Team 1), o 'empate'
-
-        if (maxPoderTeam0 > maxPoderTeam1) {
-            ganador = 'jugador';
-            this.manosGanadas.jugador++;
-            // El jugador que tiró la carta más alta sale jugando en la próxima baza
-            this.turnoSeat = maxSeatTeam0;
-            this.bazaStarterSeat = maxSeatTeam0;
-        } else if (maxPoderTeam1 > maxPoderTeam0) {
-            ganador = 'oponente';
-            this.manosGanadas.oponente++;
-            this.turnoSeat = maxSeatTeam1;
-            this.bazaStarterSeat = maxSeatTeam1;
-        } else {
-            ganador = 'empate';
-            this.manosGanadas.empates++;
-            // En caso de parda, vuelve a salir el jugador que inició la baza empatada
-            this.turnoSeat = (typeof this.bazaStarterSeat === 'number') ? this.bazaStarterSeat : this.manoSeat; 
-        }
-
+        let ganador;
+        if (max0 > max1) { ganador = 'jugador'; this.manosGanadas.jugador++; this.turnoSeat = this.bazaStarterSeat = seat0; }
+        else if (max1 > max0) { ganador = 'oponente'; this.manosGanadas.oponente++; this.turnoSeat = this.bazaStarterSeat = seat1; }
+        else { ganador = 'empate'; this.manosGanadas.empates++; this.turnoSeat = this.bazaStarterSeat = starter; }
         this.registroBazas.push(ganador);
 
-        // Limpiar la mesa para la próxima baza
-        this.mesaSlots = new Array(this.numJugadores).fill(null);
-        this.mesa.jugador = null;
-        this.mesa.oponente = null;
-
-        // Comprobar ganador definitivo (Parda, 2 ganadas, etc.)
-        const gJ = this.manosGanadas.jugador;
-        const gO = this.manosGanadas.oponente;
-        const emp = this.manosGanadas.empates;
-        const bazasTotales = gJ + gO + emp;
-
-        // Reglas oficiales de Truco para definición de rondas
-        if (gJ >= 2) {
-            this.rondaTerminada = true;
-            return { ganadorMesa: ganador, ganadorRonda: 'jugador' };
-        }
-        if (gO >= 2) {
-            this.rondaTerminada = true;
-            return { ganadorMesa: ganador, ganadorRonda: 'oponente' };
-        }
-        
-        // Si hay al menos un empate (parda)
+        const gJ = this.manosGanadas.jugador, gO = this.manosGanadas.oponente, emp = this.manosGanadas.empates;
+        if (gJ >= 2) { this.rondaTerminada = true; return EVAL_RES.jj; }
+        if (gO >= 2) { this.rondaTerminada = true; return EVAL_RES.oo; }
         if (emp >= 1) {
-            if (this.registroBazas[0] === 'empate') {
-                // Empate en primera: el que gane cualquier otra baza, gana la ronda
-                if (gJ === 1) { this.rondaTerminada = true; return { ganadorMesa: ganador, ganadorRonda: 'jugador' }; }
-                if (gO === 1) { this.rondaTerminada = true; return { ganadorMesa: ganador, ganadorRonda: 'oponente' }; }
-            } else {
-                // Empate en segunda o tercera: gana el que ganó la primera
-                if (this.registroBazas[0] === 'jugador') { this.rondaTerminada = true; return { ganadorMesa: ganador, ganadorRonda: 'jugador' }; }
-                if (this.registroBazas[0] === 'oponente') { this.rondaTerminada = true; return { ganadorMesa: ganador, ganadorRonda: 'oponente' }; }
+            const first = this.registroBazas[0];
+            if (first === 'empate') {
+                if (gJ === 1) { this.rondaTerminada = true; return EVAL_RES.jj; }
+                if (gO === 1) { this.rondaTerminada = true; return EVAL_RES.oo; }
+                if (emp === 3) { this.rondaTerminada = true; return (this.manoSeat & 1) === 0 ? EVAL_RES.ej : EVAL_RES.eo; }
+            } else { this.rondaTerminada = true; return first === 'jugador' ? EVAL_RES.ej : EVAL_RES.eo; }
+        }
+        return ganador === 'jugador' ? EVAL_RES.j_ : ganador === 'oponente' ? EVAL_RES.o_ : EVAL_RES.e_;
+    }
+
+    evaluarPoderMano(mano) {
+        if (!mano) return 0;
+        let t = 0;
+        for (let i = 0; i < mano.length; i++) { const c = mano[i]; if (c) t += c.esPieza ? (c.poder << 1) : c.poder; }
+        return t;
+    }
+
+    obtenerMejorRespuesta(mano, poderRival) {
+        if (!mano) return undefined;
+        if (mano.length === 3) {
+            const c0 = mano[0], c1 = mano[1], c2 = mano[2];
+            if (c0 && c1 && c2) {
+                const p0 = c0.poder, p1 = c1.poder, p2 = c2.poder;
+                let bw = p0 > poderRival ? c0 : null, bwp = p0 > poderRival ? p0 : 999, mn = c0, mnp = p0;
+                if (p1 > poderRival && p1 < bwp) { bwp = p1; bw = c1; }
+                if (p1 < mnp) { mnp = p1; mn = c1; }
+                if (p2 > poderRival && p2 < bwp) bw = c2;
+                if (p2 < mnp) mn = c2;
+                return bw || mn;
             }
         }
-        
-        // Triple parda
-        if (emp === 3) {
-            this.rondaTerminada = true;
-            const manoTeam = this.players[this.manoSeat] ? this.players[this.manoSeat].team : 0;
-            return { ganadorMesa: ganador, ganadorRonda: (manoTeam === 0 ? 'jugador' : 'oponente') };
+        let bw = null, bwp = 1e9, mn = null, mnp = 1e9;
+        for (let i = 0; i < mano.length; i++) {
+            const c = mano[i]; if (!c) continue;
+            if (c.poder > poderRival && c.poder < bwp) { bwp = c.poder; bw = c; }
+            if (c.poder < mnp) { mnp = c.poder; mn = c; }
         }
-
-        // Falla de seguridad (no debería ocurrir)
-        if (bazasTotales === 3) {
-            this.rondaTerminada = true;
-            const manoTeam = this.players[this.manoSeat] ? this.players[this.manoSeat].team : 0;
-            return { ganadorMesa: ganador, ganadorRonda: (manoTeam === 0 ? 'jugador' : 'oponente') };
-        }
-
-        return { ganadorMesa: ganador, ganadorRonda: null };
+        return bw || mn || undefined;
     }
 
-    // --- MÉTODOS DE APOYO PARA IA (SISTEMA DE DECISIÓN) ---
-    
-    /**
-     * Evalúa el poder total combinado de una mano de cartas.
-     * Las piezas suman el doble para priorizar su peso estratégico.
-     * @param {Array<Carta>} mano 
-     * @returns {number} Poder total
-     */
-    evaluarPoderMano(mano) {
-        if (!mano || mano.length === 0) return 0;
-        let total = 0;
-        mano.forEach(c => {
-            if (!c) return;
-            if (c.esPieza) total += (c.poder * 2);
-            else total += c.poder;
-        });
-        return total;
+    elegirCartaBot(seat) {
+        const bot = this.players[seat];
+        if (!bot || !bot.hand || !bot.hand.length) return null;
+        const h = bot.hand, myTeam = bot.team;
+        let hiP = -1, hiS = -1;
+        for (let s = 0; s < this.numJugadores; s++) { const c = this.mesaSlots[s]; if (c && c.poder > hiP) { hiP = c.poder; hiS = s; } }
+        if (hiS >= 0 && hiS !== seat && this.players[hiS].team === myTeam && hiP >= 18) return this.obtenerMejorRespuesta(h, 999);
+        if (hiP >= 0) return this.obtenerMejorRespuesta(h, hiP);
+        const myW = myTeam === 0 ? this.manosGanadas.jugador : this.manosGanadas.oponente;
+        const opW = myTeam === 0 ? this.manosGanadas.oponente : this.manosGanadas.jugador;
+        const asegurar = this.registroBazas[0] === 'empate' || (opW === 1 && myW === 0);
+        let ch = h[0];
+        for (let i = 1; i < h.length; i++) if (asegurar ? h[i].poder > ch.poder : h[i].poder < ch.poder) ch = h[i];
+        return ch;
     }
 
-    /**
-     * Selecciona la mejor carta de la mano para responder al poder de la carta más alta en mesa.
-     * @param {Array<Carta>} mano 
-     * @param {number} poderRival 
-     * @returns {Carta} Carta óptima a jugar
-     */
-    obtenerMejorRespuesta(mano, poderRival) {
-        let ganadoras = mano.filter(c => c && c.poder > poderRival);
-        if (ganadoras.length > 0) {
-            ganadoras.sort((a, b) => a.poder - b.poder);
-            return ganadoras[0]; // La más baja de las que ganan
-        }
-        let todas = [...mano].sort((a, b) => a.poder - b.poder);
-        return todas[0];
+    recordarPuntosRival(pts, tieneFlor) {
+        this._memDirty = true; this.memoriaRival.puntosEnvido = pts; this.memoriaRival.tieneFlor = tieneFlor;
+        this.memoriaRival.piezaProbable = pts === 30 ? 2 : pts === 29 ? 4 : pts === 28 ? 5 : pts === 27 ? 11 : pts > 30 ? 'fuerte' : null;
     }
-
-    /**
-     * Registra en memoria los puntos de Envido/Flor declarados por el rival para deducciones.
-     * @param {number} puntos 
-     * @param {boolean} tieneFlor 
-     */
-    recordarPuntosRival(puntos, tieneFlor) {
-        this.memoriaRival.puntosEnvido = puntos;
-        this.memoriaRival.tieneFlor = tieneFlor;
-
-        if (puntos === 30) this.memoriaRival.piezaProbable = 2;
-        else if (puntos === 29) this.memoriaRival.piezaProbable = 4;
-        else if (puntos === 28) this.memoriaRival.piezaProbable = 5;
-        else if (puntos === 27) this.memoriaRival.piezaProbable = 11;
-        else if (puntos > 30) this.memoriaRival.piezaProbable = 'fuerte';
-    }
-
-    /**
-     * Registra eventos de juego del rival (cantos o cartas jugadas) para perfilar su estilo.
-     * @param {'canto'|'carta'} tipo 
-     * @param {any} data 
-     */
     registrarAccionRival(tipo, data) {
-        if (tipo === 'canto') {
-            this.perfilRival.totalCantos++;
-            if (data === 'truco') this.perfilRival.frecuenciaTruco++;
-        }
-        if (tipo === 'carta' && data && data.palo) {
-            this.memoriaPalos[data.palo]++;
-        }
+        if (tipo === 'canto') { this.perfilRival.totalCantos++; if (data === 'truco') this.perfilRival.frecuenciaTruco++; }
+        else if (tipo === 'carta' && data && data.palo) { this._memDirty = true; this.memoriaPalos[data.palo]++; }
     }
-
-    /**
-     * Analiza si el rival cantó con pocos puntos para detectar bluffs y ajustar agresividad.
-     * @param {number} puntosRival 
-     * @param {boolean} cantado 
-     */
-    analizarBluff(puntosRival, cantado) {
-        if (cantado && puntosRival < 20) {
-            this.perfilRival.bluffsDetectados++;
-            this.perfilRival.agresividad += 0.1;
-        }
+    analizarBluff(pts, cantado) { if (cantado && pts < 20) { this.perfilRival.bluffsDetectados++; this.perfilRival.agresividad += 0.1; } }
+    decidirEnvido(tipo, pts, dif = 0) {
+        const kami = dif > 10;
+        if (tipo === 'falta_envido') return (pts >= 30 || (kami && pts >= 24)) ? 'si' : 'no';
+        if (tipo === 'real_envido') return pts >= 32 ? 'real' : ((pts >= 28 || (kami && pts >= 24)) ? 'si' : 'no');
+        return pts >= 30 ? 'real' : ((pts >= 25 || (kami && pts >= 20)) ? 'si' : 'no');
     }
+    decidirTruco(poder, mentiroso = false, sospecha = 0) { return poder > 80 ? 'voto' : (poder > ((mentiroso ? 10 : 25) - sospecha) ? 'si' : 'no'); }
 
-    /**
-     * Evalúa la decisión de respuesta de la IA ante un canto de Envido.
-     * @param {string} tipoCanto - 'envido', 'real_envido', 'falta_envido'
-     * @param {number} misPtos - Puntos de envido de la IA
-     * @param {number} diferenciaPuntos - Puntos que lleva de ventaja el humano (jugador - oponente)
-     * @returns {'no'|'si'|'real'} Decisión: 'no' (rechazar), 'si' (aceptar) o 'real' (revirar)
-     */
-    decidirEnvido(tipoCanto, misPtos, diferenciaPuntos = 0) {
-        const esKamikaze = diferenciaPuntos > 10;
-        if (tipoCanto === 'falta_envido') {
-            if (misPtos >= 30 || (esKamikaze && misPtos >= 24)) return 'si';
-            return 'no';
-        } else if (tipoCanto === 'real_envido') {
-            if (misPtos >= 32) return 'real';
-            if (misPtos >= 28 || (esKamikaze && misPtos >= 24)) return 'si';
-            return 'no';
-        } else {
-            if (misPtos >= 30) return 'real';
-            if (misPtos >= 25 || (esKamikaze && misPtos >= 20)) return 'si';
-            return 'no';
-        }
+    static resolverRespuestaTruco(dec, sig) { return dec === 'voto' ? (sig === 'vale4' ? 'si' : 'voto') : (dec === 'si' ? 'si' : 'no'); }
+    static calcularCastigoMazo(handLen, envidoCantado, apuestaVal = 1) { return Math.max(apuestaVal, (!envidoCantado && handLen === 3) ? 2 : 1); }
+    static calcularPuntosEnvidoCadena(chain, aceptado, falta = 15) {
+        if (!Array.isArray(chain) || !chain.length) return 0;
+        const val = { envido: 2, real_envido: 3 };
+        let prev = 0; for (let i = 0; i < chain.length - 1; i++) prev += (val[chain[i]] || 0);
+        const last = chain[chain.length - 1];
+        return !aceptado ? (prev || 1) : (last === 'falta_envido' ? falta : prev + (val[last] || 0));
     }
-
-    /**
-     * Evalúa la decisión de la IA ante un canto de Truco/Retruco/Vale 4.
-     * @param {number} poderMano - Poder acumulado de la mano
-     * @param {boolean} rivalEsMentiroso - Si se detectaron bluffs previos
-     * @param {number} sospechaRapidez - Puntos de umbral de sospecha por rapidez de respuesta
-     * @returns {'no'|'si'|'voto'} 'no' (irse al mazo), 'si' (quiero), 'voto' (cantar retruco/vale4)
-     */
-    decidirTruco(poderMano, rivalEsMentiroso = false, sospechaRapidez = 0) {
-        if (poderMano > 80) return 'voto';
-        const umbralAceptacion = rivalEsMentiroso ? (10 - sospechaRapidez) : (25 - sospechaRapidez);
-        if (poderMano > umbralAceptacion) return 'si';
-        return 'no';
+    static validarCodigoSala(code) { return typeof code === 'string' && /^[A-Z0-9]{1,12}$/.test(code.trim().toUpperCase()); }
+    static filtrarSecuencia(seq, exp) {
+        const s = Number.isFinite(seq) ? seq : 0, e = (Number.isFinite(exp) && exp > 0) ? exp : 0;
+        return (s > 0 && s <= e) ? { accept: false, nextExpected: e, jumped: false } : { accept: true, nextExpected: s > e ? s : e, jumped: s > e + 1 };
     }
+    static debeMostrarRepartir(g) { return Boolean(g && g.partidoIniciado && !g.partidoFinalizado && g.rondaTerminada); }
 
-    /**
-     * Exporta una captura serializable completa del estado del juego.
-     * @returns {Object} Snapshot del estado
-     */
     exportarEstado() {
-        return {
-            idRonda: this.idRonda,
-            numJugadores: this.numJugadores,
-            paloMuestra: this.paloMuestra,
-            muestra: this.muestra ? { valor: this.muestra.valor, palo: this.muestra.palo, esPieza: this.muestra.esPieza, poder: this.muestra.poder } : null,
-            piezasActivas: [...this.piezasActivas],
-            manoSeat: this.manoSeat,
-            turnoSeat: this.turnoSeat,
-            bazaStarterSeat: this.bazaStarterSeat,
-            fase: this.fase,
-            envidoCantado: this.envidoCantado,
-            rondaTerminada: this.rondaTerminada,
-            partidoIniciado: this.partidoIniciado,
-            partidoFinalizado: this.partidoFinalizado,
-            puntosPartido: { ...this.puntosPartido },
-            apuestaTruco: { ...this.apuestaTruco },
-            manosGanadas: { ...this.manosGanadas },
-            registroBazas: [...this.registroBazas],
-            config: { ...this.config },
-            mesaSlots: this.mesaSlots.map(c => c ? { valor: c.valor, palo: c.palo, esPieza: c.esPieza, poder: c.poder, puntosEnvido: c.puntosEnvido } : null),
-            players: this.players.map(p => ({
-                id: p.id,
-                seat: p.seat,
-                team: p.team,
-                name: p.name,
-                isBot: p.isBot,
-                hand: (p.hand || []).map(c => ({ valor: c.valor, palo: c.palo, esPieza: c.esPieza, poder: c.poder, puntosEnvido: c.puntosEnvido })),
-                initialHand: (p.initialHand || []).map(c => ({ valor: c.valor, palo: c.palo, esPieza: c.esPieza, poder: c.poder, puntosEnvido: c.puntosEnvido }))
-            })),
+        const out = {
+            muestra: packCard(this.muestra), piezasActivas: this.piezasActivas.slice(), mazo: this.mazo.map(packCard),
+            puntosPartido: { ...this.puntosPartido }, apuestaTruco: { ...this.apuestaTruco },
+            manosGanadas: { ...this.manosGanadas }, registroBazas: this.registroBazas.slice(),
+            config: { ...this.config }, mesaSlots: this.mesaSlots.map(packCard),
+            players: this.players.slice(0, this.numJugadores).map(p => ({ ...p, hand: p.hand.map(packCard), initialHand: p.initialHand.map(packCard) })),
             perfilRival: { ...this.perfilRival },
-            memoriaRival: { ...this.memoriaRival },
+            memoriaRival: { ...this.memoriaRival, cartasJugadasRival: this.memoriaRival.cartasJugadasRival.slice() },
             memoriaPalos: { ...this.memoriaPalos }
         };
+        for (const k of ['idRonda', 'numJugadores', 'paloMuestra', 'manoSeat', 'turnoSeat', 'bazaStarterSeat', 'fase', 'envidoCantado', 'rondaTerminada', 'partidoIniciado', 'partidoFinalizado']) out[k] = this[k];
+        return out;
     }
 
-    /**
-     * Restaura el estado del motor a partir de un snapshot exportado.
-     * @param {Object} snapshot 
-     */
-    importarEstado(snapshot) {
-        if (!snapshot) return;
-        this.idRonda = snapshot.idRonda || 0;
-        this.numJugadores = snapshot.numJugadores || 2;
-        this.paloMuestra = snapshot.paloMuestra || null;
-        this.muestra = snapshot.muestra ? new Carta(snapshot.muestra.valor, snapshot.muestra.palo) : null;
-        if (this.muestra && snapshot.muestra) {
-            this.muestra.esPieza = !!snapshot.muestra.esPieza;
-            this.muestra.poder = snapshot.muestra.poder || 0;
+    importarEstado(s) {
+        if (!s) return;
+        this.idRonda = s.idRonda || 0; this.numJugadores = s.numJugadores === 4 ? 4 : 2;
+        this.paloMuestra = s.paloMuestra || null; this.muestra = unpackCard(s.muestra);
+        this.piezasActivas = Array.isArray(s.piezasActivas) ? s.piezasActivas.slice() : [];
+        this._cfg = (this.muestra && this.muestra._id >= 0) ? MUESTRA_TO_CFG[this.muestra._id] : -1;
+        if (Array.isArray(s.mazo)) { this._mazoCache = s.mazo.map(unpackCard); this._mazoLen = this._mazoCache.length; this._mazoDirty = false; }
+        this.manoSeat = s.manoSeat ?? 0; this.turnoSeat = s.turnoSeat ?? 0; this.bazaStarterSeat = s.bazaStarterSeat ?? this.manoSeat;
+        this.fase = s.fase || 'cantos'; this.envidoCantado = !!s.envidoCantado;
+        this.rondaTerminada = !!s.rondaTerminada; this.partidoIniciado = !!s.partidoIniciado; this.partidoFinalizado = !!s.partidoFinalizado;
+        this.puntosPartido = { jugador: s.puntosPartido?.jugador || 0, oponente: s.puntosPartido?.oponente || 0 };
+        this.apuestaTruco = s.apuestaTruco ? { ...s.apuestaTruco } : { valor: 1, estado: 'nada', turnoCantar: 'ambos' };
+        this.manosGanadas = s.manosGanadas ? { ...s.manosGanadas } : { jugador: 0, oponente: 0, empates: 0 };
+        this.registroBazas = Array.isArray(s.registroBazas) ? s.registroBazas.slice() : [];
+        this.config = s.config ? { ...s.config } : { limitePuntos: 30, nombreJugador: 'TÚ', nombreOponente: 'RIVAL', mostrarAyuda: false };
+        this.mesaSlots = Array(this.numJugadores).fill(null);
+        if (Array.isArray(s.mesaSlots)) for (let i = 0; i < Math.min(s.mesaSlots.length, this.numJugadores); i++) this.mesaSlots[i] = unpackCard(s.mesaSlots[i]);
+        this.mesa = { jugador: this.mesaSlots[0] || null, oponente: this.mesaSlots[1] || null };
+        if (Array.isArray(s.players)) this.players = s.players.map(p => ({ ...p, hand: (p.hand || []).map(unpackCard), initialHand: (p.initialHand || []).map(unpackCard) }));
+        if (s.perfilRival) this.perfilRival = { ...s.perfilRival };
+        if (s.memoriaRival) this.memoriaRival = { ...s.memoriaRival, cartasJugadasRival: (s.memoriaRival.cartasJugadasRival || []).slice() };
+        if (s.memoriaPalos) this.memoriaPalos = { ...s.memoriaPalos };
+    }
+
+    serializarParaInvitado(extra) {
+        const p0 = this.players[0], p1 = this.players[1], sl = this.mesaSlots, cfg = this.config;
+        const h0L = p0 ? p0.hand.length : 0, h1 = p1 ? p1.hand : null, h1L = h1 ? h1.length : 0;
+        const h10 = h1L > 0 ? h1[0] : null, h11 = h1L > 1 ? h1[1] : null, h12 = h1L > 2 ? h1[2] : null;
+        const s0 = sl[0], s1 = sl[1], p1I0 = p1 ? p1.initialHand[0] : null;
+        const mg = this.manosGanadas, pp = this.puntosPartido, ap = this.apuestaTruco, rb = this.registroBazas, rbL = rb.length;
+        const pDirty = this._wirePrefixRonda !== this.idRonda || this._wCfg !== this._cfg || this._wMu !== this.muestra || this._wMano !== this.manoSeat || this._wMazoLen !== this._mazoLen || this._wP1I0 !== p1I0 || this._wNJ !== cfg.nombreJugador || this._wNO !== cfg.nombreOponente || this._wLim !== cfg.limitePuntos || this._wAyu !== !!cfg.mostrarAyuda;
+        if (pDirty) {
+            const p0I = HIDDEN_ARR_JSON[p0 ? p0.initialHand.length : 0], p1I = arrCardsJSON(p1 && p1.initialHand);
+            const nj = fastStr(cfg.nombreJugador || 'TÚ'), no = fastStr(cfg.nombreOponente || 'RIVAL');
+            const pz = this._cfg >= 0 ? CFG_PIEZAS_JSON[this._cfg] : JSON.stringify(this.piezasActivas);
+            this._wirePrefix = `{"idRonda":${this.idRonda},"numJugadores":${this.numJugadores},"paloMuestra":${this.paloMuestra ? '"' + this.paloMuestra + '"' : 'null'},"muestra":${cardJSON(this.muestra)},"piezasActivas":${pz},"mazo":${HIDDEN_ARR_JSON[this._mazoLen]},"manoInicialJugador":${p0I},"manoInicialOponente":${p1I},"manoSeat":${NUM_STR[this.manoSeat]},"manoDelPartido":"${(this.manoSeat & 1) === 0 ? 'jugador' : 'oponente'}","config":{"limitePuntos":${cfg.limitePuntos},"nombreJugador":${nj},"nombreOponente":${no},"mostrarAyuda":${!!cfg.mostrarAyuda}}`;
+            this._wireP0Head = `[{"id":"p0","seat":0,"team":0,"name":${nj},"isBot":false,"hand":`;
+            this._wireP0Tail = `,"initialHand":${p0I}},{"id":"p1","seat":1,"team":1,"name":${no},"isBot":false,"hand":`;
+            this._wireP1Tail = `,"initialHand":${p1I}}]`;
+            this._wirePrefixRonda = this.idRonda; this._wCfg = this._cfg; this._wMu = this.muestra; this._wMano = this.manoSeat; this._wMazoLen = this._mazoLen; this._wP1I0 = p1I0;
+            this._wNJ = cfg.nombreJugador; this._wNO = cfg.nombreOponente; this._wLim = cfg.limitePuntos; this._wAyu = !!cfg.mostrarAyuda;
+            this._wH0L = -1; this._wBody = '';
         }
-        this.piezasActivas = Array.isArray(snapshot.piezasActivas) ? [...snapshot.piezasActivas] : [];
-        this.manoSeat = snapshot.manoSeat ?? 0;
-        this.turnoSeat = snapshot.turnoSeat ?? 0;
-        this.bazaStarterSeat = snapshot.bazaStarterSeat ?? this.manoSeat;
-        this.fase = snapshot.fase || 'cantos';
-        this.envidoCantado = !!snapshot.envidoCantado;
-        this.rondaTerminada = !!snapshot.rondaTerminada;
-        this.partidoIniciado = !!snapshot.partidoIniciado;
-        this.partidoFinalizado = !!snapshot.partidoFinalizado;
-        this.puntosPartido = snapshot.puntosPartido ? { ...snapshot.puntosPartido } : { jugador: 0, oponente: 0 };
-        this.apuestaTruco = snapshot.apuestaTruco ? { ...snapshot.apuestaTruco } : { valor: 1, estado: 'nada', turnoCantar: 'ambos' };
-        this.manosGanadas = snapshot.manosGanadas ? { ...snapshot.manosGanadas } : { jugador: 0, oponente: 0, empates: 0 };
-        this.registroBazas = Array.isArray(snapshot.registroBazas) ? [...snapshot.registroBazas] : [];
-        this.config = snapshot.config ? { ...snapshot.config } : { limitePuntos: 30, nombreJugador: 'TÚ', nombreOponente: 'RIVAL', mostrarAyuda: true };
-        
-        this.mesaSlots = new Array(this.numJugadores).fill(null);
-        if (Array.isArray(snapshot.mesaSlots)) {
-            snapshot.mesaSlots.forEach((c, idx) => {
-                if (c && idx < this.numJugadores) {
-                    const card = new Carta(c.valor, c.palo);
-                    card.esPieza = !!c.esPieza;
-                    card.poder = c.poder || 0;
-                    card.puntosEnvido = c.puntosEnvido || 0;
-                    this.mesaSlots[idx] = card;
-                }
-            });
+        const hDirty = pDirty || this._wH0L !== h0L || this._wH1L !== h1L || (h1L <= 3 && (this._wH10 !== h10 || this._wH11 !== h11 || this._wH12 !== h12)) || h1L > 3 || this._wS0 !== s0 || this._wS1 !== s1;
+        if (hDirty) {
+            const p0H = HIDDEN_ARR_JSON[h0L], p1H = arrCardsJSON(h1);
+            const m0 = s0 ? (s0._json || cardJSON(s0)) : 'null', m1 = s1 ? (s1._json || cardJSON(s1)) : 'null';
+            this._wireHands = `${this._wirePrefix},"manoJugador":${p0H},"manoOponente":${p1H},"mesa":{"jugador":${m0},"oponente":${m1}},"mesaSlots":[${m0},${m1}],"players":${this._wireP0Head}${p0H}${this._wireP0Tail}${p1H}${this._wireP1Tail}`;
+            this._wH0L = h0L; this._wH1L = h1L; this._wH10 = h10; this._wH11 = h11; this._wH12 = h12; this._wS0 = s0; this._wS1 = s1;
+            this._wBody = '';
         }
-        this.mesa = {
-            jugador: this.mesaSlots[0] || null,
-            oponente: this.mesaSlots[1] || null
+        if (!this._wBody || this._wRbL !== rbL || (rbL > 0 && (this._wRb0 !== rb[0] || (rbL > 1 && (this._wRb1 !== rb[1] || (rbL > 2 && this._wRb2 !== rb[2]))))) ||
+            this._wMgJ !== mg.jugador || this._wMgO !== mg.oponente || this._wMgE !== mg.empates || this._wPpJ !== pp.jugador || this._wPpO !== pp.oponente ||
+            this._wFase !== this.fase || this._wTurno !== this.turnoSeat || this._wBaza !== this.bazaStarterSeat ||
+            this._wEnv !== this.envidoCantado || this._wRon !== this.rondaTerminada || this._wPIn !== this.partidoIniciado || this._wPFin !== this.partidoFinalizado ||
+            this._wApV !== ap.valor || this._wApE !== ap.estado || this._wApT !== ap.turnoCantar) {
+            const pj = pp.jugador <= 64 ? NUM_STR[pp.jugador] : pp.jugador, po = pp.oponente <= 64 ? NUM_STR[pp.oponente] : pp.oponente;
+            this._wBody = `${this._wireHands},"registroBazas":${bazasJSON(rb)},"manosGanadas":{"jugador":${NUM_STR[mg.jugador]},"oponente":${NUM_STR[mg.oponente]},"empates":${NUM_STR[mg.empates]}},"puntosPartido":{"jugador":${pj},"oponente":${po}},"fase":"${this.fase}","turno":"${this.turnoSeat === 0 ? 'jugador' : 'oponente'}","turnoSeat":${NUM_STR[this.turnoSeat]},"bazaStarterSeat":${NUM_STR[this.bazaStarterSeat]},"envidoCantado":${this.envidoCantado},"rondaTerminada":${this.rondaTerminada},"partidoIniciado":${this.partidoIniciado},"partidoFinalizado":${this.partidoFinalizado},"apuestaTruco":{"valor":${NUM_STR[ap.valor]},"estado":"${ap.estado}","turnoCantar":"${ap.turnoCantar}"}`;
+            this._wRbL = rbL; this._wRb0 = rb[0]; this._wRb1 = rb[1]; this._wRb2 = rb[2];
+            this._wMgJ = mg.jugador; this._wMgO = mg.oponente; this._wMgE = mg.empates; this._wPpJ = pp.jugador; this._wPpO = pp.oponente;
+            this._wFase = this.fase; this._wTurno = this.turnoSeat; this._wBaza = this.bazaStarterSeat;
+            this._wEnv = this.envidoCantado; this._wRon = this.rondaTerminada; this._wPIn = this.partidoIniciado; this._wPFin = this.partidoFinalizado;
+            this._wApV = ap.valor; this._wApE = ap.estado; this._wApT = ap.turnoCantar;
+        }
+        return extra && extra.timerStartTime ? `${this._wBody},"timerStartTime":${extra.timerStartTime}}` : `${this._wBody}}`;
+    }
+
+    exportarParaInvitado(extra) { return JSON.parse(this.serializarParaInvitado(extra)); }
+
+    static aislarManoParaInvitado(g) {
+        if (!g) return null;
+        const flip = (v) => v === 'jugador' ? 'oponente' : v === 'oponente' ? 'jugador' : v;
+        const tSeat = typeof g.turnoSeat === 'number' ? (g.turnoSeat === 0 ? 1 : 0) : (g.turno === 'jugador' ? 1 : 0);
+        const mSeat = typeof g.manoSeat === 'number' ? (g.manoSeat === 0 ? 1 : 0) : (g.manoDelPartido === 'jugador' ? 1 : 0);
+        const bSeat = typeof g.bazaStarterSeat === 'number' ? (g.bazaStarterSeat === 0 ? 1 : 0) : mSeat;
+        const hG = (g.players?.[1]?.hand) || g.manoOponente || [], iG = (g.players?.[1]?.initialHand) || g.manoInicialOponente || [];
+        const hH = (g.players?.[0]?.hand) || g.manoJugador || [], iH = (g.players?.[0]?.initialHand) || g.manoInicialJugador || [];
+        const m0 = g.mesaSlots ? g.mesaSlots[1] : (g.mesa?.oponente || null), m1 = g.mesaSlots ? g.mesaSlots[0] : (g.mesa?.jugador || null);
+        const nYo = g.config?.nombreOponente || 'TÚ', nRiv = g.config?.nombreJugador || 'RIVAL';
+        return {
+            ...g,
+            players: [
+                { ...(g.players?.[1]), id: 'p0', seat: 0, team: 0, name: nYo, isBot: false, hand: hG, initialHand: iG },
+                { ...(g.players?.[0]), id: 'p1', seat: 1, team: 1, name: nRiv, isBot: false, hand: hH, initialHand: iH }
+            ],
+            manoJugador: hG, manoOponente: hH, manoInicialJugador: iG, manoInicialOponente: iH,
+            mesaSlots: [m0, m1], mesa: { jugador: m0, oponente: m1 },
+            puntosPartido: { jugador: g.puntosPartido?.oponente || 0, oponente: g.puntosPartido?.jugador || 0 },
+            turnoSeat: tSeat, turno: tSeat === 0 ? 'jugador' : 'oponente',
+            manoSeat: mSeat, manoDelPartido: mSeat === 0 ? 'jugador' : 'oponente', bazaStarterSeat: bSeat,
+            registroBazas: (g.registroBazas || []).map(flip),
+            manosGanadas: { jugador: g.manosGanadas?.oponente || 0, oponente: g.manosGanadas?.jugador || 0, empates: g.manosGanadas?.empates || 0 },
+            apuestaTruco: { ...g.apuestaTruco, turnoCantar: flip(g.apuestaTruco?.turnoCantar || 'ambos') },
+            config: { ...g.config, nombreJugador: nYo, nombreOponente: nRiv }
         };
-
-        if (Array.isArray(snapshot.players)) {
-            this.players = snapshot.players.map(p => {
-                const playerObj = {
-                    id: p.id,
-                    seat: p.seat,
-                    team: p.team,
-                    name: p.name,
-                    isBot: p.isBot,
-                    hand: (p.hand || []).map(c => {
-                        const card = new Carta(c.valor, c.palo);
-                        card.esPieza = !!c.esPieza;
-                        card.poder = c.poder || 0;
-                        card.puntosEnvido = c.puntosEnvido || 0;
-                        return card;
-                    }),
-                    initialHand: (p.initialHand || []).map(c => {
-                        const card = new Carta(c.valor, c.palo);
-                        card.esPieza = !!c.esPieza;
-                        card.poder = c.poder || 0;
-                        card.puntosEnvido = c.puntosEnvido || 0;
-                        return card;
-                    })
-                };
-                return playerObj;
-            });
-        }
-
-        if (snapshot.perfilRival) this.perfilRival = { ...snapshot.perfilRival };
-        if (snapshot.memoriaRival) this.memoriaRival = { ...snapshot.memoriaRival };
-        if (snapshot.memoriaPalos) this.memoriaPalos = { ...snapshot.memoriaPalos };
     }
 }
 
-// Compatibilidad con entorno Node.js / Jest / Node test runner
-if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { Carta, GameStateManager, PALOS, VALORES, PODER_ESTANDAR };
-}
+if (typeof module !== 'undefined' && module.exports) module.exports = { Carta, GameStateManager, PALOS, VALORES, PODER_ESTANDAR };

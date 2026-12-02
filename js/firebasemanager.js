@@ -1,4 +1,4 @@
-// js/firebaseManager.js
+// js/firebasemanager.js — Multijugador Realtime, Anti-Cheat wire JSON, Heartbeat y Señalización WebRTC
 const firebaseConfig = {
     apiKey: "AIzaSyDm0Je0uB5ejXh5e9ZCApWQBBQgbVyPigI",
     authDomain: "truco-25629.firebaseapp.com",
@@ -9,1809 +9,483 @@ const firebaseConfig = {
     appId: "1:828862963964:web:c505946d1e30420af23779"
 };
 
-let db = null;
+let db = null, miRol = null, codigoSalaActual = null, serverTimeOffset = 0;
+window.myActionSeq = 0; window.expectedRivalSeq = 0; window.esperandoRespuestaRevancha = false;
+window.heartbeatInterval = null; window.rivalPresenceSubscription = null; window.modalAbandonoMostrado = false;
+
 if (typeof firebase !== 'undefined' && firebase.initializeApp) {
     try {
         firebase.initializeApp(firebaseConfig);
-        db = (typeof firebase.database === 'function') ? firebase.database() : null;
-        console.log("🔥 Servidor Firebase Conectado");
-    } catch(e) {
-        console.warn("Error inicializando Firebase:", e);
-    }
+        db = typeof firebase.database === 'function' ? firebase.database() : null;
+        db?.ref('.info/serverTimeOffset').on('value', s => { serverTimeOffset = s.val() || 0; });
+    } catch (e) { console.warn('Firebase:', e); }
 }
 
-let miRol = null; 
-let codigoSalaActual = null;
-let roomSubscription = null;
-window.myActionSeq = 0;
-window.expectedRivalSeq = 0;
-window.actionQueue = []; 
-window.esperandoRespuestaRevancha = false;
+const $id = (id) => document.getElementById(id);
+const setElDisp = (id, d) => { const e = $id(id); if (e) e.style.display = d; };
+const playSfx = (k) => { if (window.audio && typeof window.audio.play === 'function') window.audio.play(k); };
+const isMulti = () => window.modoJuego === 'multiplayer';
+const _roomRef = (sub = '') => (db && codigoSalaActual) ? db.ref(`salas/${codigoSalaActual}${sub ? '/' + sub : ''}`) : null;
+const _mySeat = () => (miRol === 'invitado' ? 1 : 0);
+const _miCalc = () => game.calcularPuntosEnvidoFlor(game.manoInicialJugador?.length ? game.manoInicialJugador : game.manoJugador);
+const guardarSesion = (c, r) => { try { localStorage.setItem('truco_room_code', c); localStorage.setItem('truco_role', r); } catch (_) {} };
+const borrarSesionLocal = () => { try { localStorage.removeItem('truco_room_code'); localStorage.removeItem('truco_role'); } catch (_) {} };
+const aislarManoParaInvitado = (o) => GameStateManager.aislarManoParaInvitado(o);
+const ocultarMenusOnline = () => { setElDisp('menu-multi', 'none'); setElDisp('overlay-custom', 'none'); };
+const errorConexion = (msg, title = 'Error') => { setElDisp('lobby-espera', 'none'); return window.UI.alert(msg, title).then(() => setElDisp('pantalla-inicio', 'flex')); };
+const autoAlert = (msg) => window.UI.alert(msg).finally(() => setTimeout(() => { if (window.UI.modal?.style.display === 'block') window.UI._hide(); }, 3000));
 
-// Persistencia de Sesión
-function guardarSesionLocal(codigo, rol) {
-    try {
-        localStorage.setItem('truco_room_code', codigo);
-        localStorage.setItem('truco_role', rol);
-    } catch(e) {}
+function entrarASalaUI(codigo) {
+    setElDisp('lobby-espera', 'none'); setElDisp('pantalla-inicio', 'none');
+    const ct = $id('btn-chat-toggle'); if (ct) { ct.style.display = 'inline-flex'; ct.classList.remove('hidden'); }
+    window.ChatManager?.habilitarChat?.(true, codigo);
+    setElDisp('actions-panel', window.innerWidth <= 768 ? 'flex' : 'block');
 }
 
-function borrarSesionLocal() {
-    try {
-        localStorage.removeItem('truco_room_code');
-        localStorage.removeItem('truco_role');
-    } catch(e) {}
+function enlazarCanalSala(ref, role, code, fromNow) {
+    const rival = role === 'creador' ? 'invitado' : 'creador';
+    const actNode = ref.child(role === 'creador' ? 'acciones_in' : 'acciones_host');
+    (fromNow ? actNode.orderByChild('ts').startAt(Date.now()) : actNode).on('child_added', procesarAccionRed);
+    if (role === 'invitado') ref.child('estado_maestro').on('value', s => { if (s.val()) asignarEstadoDesdeRed(s.val()); });
+    iniciarHeartbeat(code, role, rival);
 }
 
-// Escuchar salas públicas en tiempo real
 if (db) {
     try {
         db.ref('salas').orderByChild('estado').equalTo('esperando').on('value', (snap) => {
-            const container = document.getElementById('lista-salas-publicas');
-            if (!container) return;
-            
-            container.innerHTML = '';
-            let count = 0;
-    
-    if (snap.exists()) {
-        snap.forEach(child => {
-            const data = child.val();
-            if (data && data.publica && (!data.juego || data.juego === 'truco')) {
-                count++;
-                const item = document.createElement('div');
-                item.className = 'glass';
-                item.style.padding = '10px';
-                item.style.display = 'flex';
-                item.style.justifyContent = 'space-between';
-                item.style.alignItems = 'center';
-                item.style.marginBottom = '5px';
-                item.style.background = 'rgba(255,255,255,0.05)';
-                item.style.border = '1px solid rgba(26, 188, 156, 0.3)';
-                item.style.cursor = 'pointer';
-                item.onclick = () => unirseSalaFirebase(child.key, true);
-                
-                const safeKey = typeof window.escapeHTML === 'function' ? window.escapeHTML(child.key) : child.key;
-                const safeHost = typeof window.escapeHTML === 'function' ? window.escapeHTML(data.creadorName || 'Jugador') : (data.creadorName || 'Jugador');
-                
-                item.innerHTML = `
-                    <div style="text-align: left;">
-                        <span style="color: var(--gold); font-weight: bold;">${safeKey}</span><br>
-                        <span style="font-size: 0.7rem; color: #aaa;">Host: ${safeHost}</span>
-                    </div>
-                    <button class="btn-action" style="padding: 5px 10px; font-size: 0.7rem;">UNIRSE</button>
-                `;
-                container.appendChild(item);
-            }
-        });
-    }
-    
-    if (count === 0) {
-        container.innerHTML = '<p style="font-size: 0.8rem; color: #888; font-style: italic;">No hay salas públicas activas...</p>';
-    }
-        });
-    } catch(e) {
-        console.warn("Error listening to public rooms:", e);
-    }
-}
-
-function generarCodigo() {
-    return Math.random().toString(36).substring(2, 8).toUpperCase();
-}
-
-/**
- * Invierte la perspectiva del juego para el invitado afin de que siempre vea su lado como 'jugador'.
- */
-function aislarManoParaInvitado(gameObj) {
-    if (!gameObj) return null;
-
-    // Invertir el array players para que players[0] sea el invitado (TÚ) y players[1] sea el creador (RIVAL)
-    let playersInvertidos = [];
-    if (gameObj.players && Array.isArray(gameObj.players) && gameObj.players.length >= 2) {
-        playersInvertidos = [
-            {
-                ...(gameObj.players[1] || {}),
-                id: 'p1_guest',
-                seat: 0,
-                team: 0,
-                name: gameObj.config?.nombreOponente || "TÚ",
-                isBot: false,
-                hand: gameObj.manoOponente || (gameObj.players[1] ? gameObj.players[1].hand : []),
-                initialHand: gameObj.manoInicialOponente || (gameObj.players[1] ? gameObj.players[1].initialHand : [])
-            },
-            {
-                ...(gameObj.players[0] || {}),
-                id: 'p0_host',
-                seat: 1,
-                team: 1,
-                name: gameObj.config?.nombreJugador || "RIVAL",
-                isBot: false,
-                hand: gameObj.manoJugador || (gameObj.players[0] ? gameObj.players[0].hand : []),
-                initialHand: gameObj.manoInicialJugador || (gameObj.players[0] ? gameObj.players[0].initialHand : [])
-            }
-        ];
-    }
-
-    return {
-        ...gameObj,
-        players: playersInvertidos,
-        manoJugador: gameObj.manoOponente || [],
-        manoOponente: gameObj.manoJugador || [],
-        manoInicialJugador: gameObj.manoInicialOponente || [],
-        manoInicialOponente: gameObj.manoInicialJugador || [],
-        mesaSlots: [
-            gameObj.mesaSlots ? gameObj.mesaSlots[1] : (gameObj.mesa?.oponente || null),
-            gameObj.mesaSlots ? gameObj.mesaSlots[0] : (gameObj.mesa?.jugador || null)
-        ],
-        puntosPartido: {
-            jugador: gameObj.puntosPartido?.oponente || 0,
-            oponente: gameObj.puntosPartido?.jugador || 0
-        },
-        turno: gameObj.turno === 'jugador' ? 'oponente' : 'jugador',
-        turnoSeat: gameObj.turnoSeat === 0 ? 1 : 0,
-        manoSeat: gameObj.manoSeat === 0 ? 1 : 0,
-        bazaStarterSeat: gameObj.bazaStarterSeat === 0 ? 1 : (gameObj.bazaStarterSeat === 1 ? 0 : (gameObj.bazaStarterSeat ?? 0)),
-        mesa: {
-            jugador: gameObj.mesa?.oponente || null,
-            oponente: gameObj.mesa?.jugador || null
-        },
-        manoDelPartido: gameObj.manoDelPartido === 'jugador' ? 'oponente' : 'jugador',
-        registroBazas: (gameObj.registroBazas || []).map(baza => {
-            if (baza === 'jugador') return 'oponente';
-            if (baza === 'oponente') return 'jugador';
-            return baza;
-        }),
-        manosGanadas: {
-            jugador: gameObj.manosGanadas?.oponente || 0,
-            oponente: gameObj.manosGanadas?.jugador || 0,
-            empates: gameObj.manosGanadas?.empates || 0
-        },
-        apuestaTruco: {
-            ...gameObj.apuestaTruco,
-            turnoCantar: gameObj.apuestaTruco?.turnoCantar === 'jugador' ? 'oponente' : (gameObj.apuestaTruco?.turnoCantar === 'oponente' ? 'jugador' : 'ambos')
-        },
-        config: {
-            ...gameObj.config,
-            nombreJugador: gameObj.config?.nombreOponente || "TÚ",
-            nombreOponente: gameObj.config?.nombreJugador || "RIVAL"
-        }
-    };
-}
-
-function ocultarMenusOnline() {
-    const mm = document.getElementById('menu-multi');
-    const oc = document.getElementById('overlay-custom');
-    if (mm) mm.style.display = 'none';
-    if (oc) oc.style.display = 'none';
-}
-
-/**
- * Crea una sala nueva en Firebase.
- */
-window.crearSalaFirebase = async function(isPublica = false) {
-    ocultarMenusOnline();
-    
-    if (!db) {
-        await window.UI.alert("❌ No se pudo conectar con el servidor de Firebase. Verifica tu conexión a internet.", "Error de Conexión");
-        const pi = document.getElementById('pantalla-inicio');
-        if (pi) pi.style.display = 'flex';
-        return;
-    }
-
-    window.modoJuego = 'multiplayer';
-    codigoSalaActual = generarCodigo();
-    miRol = 'creador';
-    window.miRol = miRol;
-    window.codigoSalaActual = codigoSalaActual;
-    
-    mostrarLobbyEspera(codigoSalaActual, isPublica);
-    
-    const roomRef = db.ref('salas/' + codigoSalaActual);
-    
-    // Limpieza automática si el creador se desconecta antes de que empiece el juego
-    roomRef.onDisconnect().remove();
-
-    roomRef.set({
-        juego: 'truco',
-        estado: 'esperando',
-        publica: isPublica,
-        timestamp: Date.now(),
-        creadorName: game.config.nombreJugador || 'Jugador',
-        config: {
-            limitePuntos: game.config.limitePuntos || 30
-        }
-    }).then(() => {
-        guardarSesionLocal(codigoSalaActual, miRol);
-        
-        // Escuchar cuando alguien se une
-        roomRef.child('estado').on('value', async (snap) => {
-            if (snap.val() === 'conectado') {
-                // Una vez conectados, ya no removemos la sala al desconectar (queremos manejar el 'abandono')
-                roomRef.onDisconnect().cancel();
-                roomRef.child('estado').onDisconnect().set('jugador_desconectado');
-                
-                quitarLobbyEspera();
-                
-                const pi = document.getElementById('pantalla-inicio');
-                if (pi) pi.style.display = 'none';
-                const chatToggle = document.getElementById('btn-chat-toggle');
-                if (chatToggle) {
-                    chatToggle.style.display = 'inline-flex';
-                    chatToggle.classList.remove('hidden');
+            const box = $id('lista-salas-publicas'); if (!box) return;
+            box.innerHTML = ''; let count = 0; const esc = window.escapeHTML || String;
+            snap.exists() && snap.forEach(c => {
+                const data = c.val();
+                if (data && data.publica && (!data.juego || data.juego === 'truco')) {
+                    count++;
+                    const item = document.createElement('div'); item.className = 'glass public-room-item';
+                    item.onclick = () => unirseSalaFirebase(c.key, true);
+                    item.innerHTML = `<div style="text-align:left"><span style="color:var(--gold);font-weight:bold">${esc(c.key)}</span><br><span style="font-size:.7rem;color:#aaa">Host: ${esc(data.creadorName || 'Jugador')}</span></div><button class="btn-action" style="padding:5px 10px;font-size:.7rem">UNIRSE</button>`;
+                    box.appendChild(item);
                 }
-                if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-                    window.ChatManager.habilitarChat(true, codigoSalaActual);
-                }
-                const btnAb = document.getElementById('btn-abandonar');
-                if (btnAb) btnAb.style.display = 'block';
-                const actionsPanel = document.getElementById('actions-panel');
-                if (actionsPanel) actionsPanel.style.display = (window.innerWidth <= 768) ? 'flex' : 'block';
-                
-                if (miRol === 'creador') {
-                    game.configurarJugadores(2);
-                    game.iniciarRonda();
-                    window.myActionSeq = 0;
-                    window.expectedRivalSeq = 0;
-                    sincronizarEstadoMotor();
-                }
-
-                roomRef.child('invitadoName').once('value', (snapName) => {
-                    if (snapName.exists() && snapName.val()) {
-                        game.config.nombreOponente = snapName.val();
-                        if (game.players[1]) game.players[1].name = snapName.val();
-                        renderJuego();
-                    }
-                });
-
-                renderJuego();
-                logJugada("🎮 ¡Rival Conectado! Empieza el partido...", "sistema");
-                attachTypingListener(codigoSalaActual, 'invitado');
-                iniciarHeartbeat(codigoSalaActual, 'creador', 'invitado');
-            }
-        });
-        
-        // Escuchar acciones (Solo desde este milisegundo)
-        const initTime = Date.now();
-        roomRef.child('acciones_in').orderByChild('ts').startAt(initTime).on('child_added', procesarAccionRed);
-    }).catch(async (err) => {
-        quitarLobbyEspera();
-        console.error("Error al crear sala en Firebase:", err);
-        await window.UI.alert("❌ Error al crear la sala: " + (err.message || "Error de red"), "Error");
-        const pi = document.getElementById('pantalla-inicio');
-        if (pi) pi.style.display = 'flex';
-    });
-};
-
-/**
- * Busca una sala pública o crea una si no hay.
- */
-window.buscarPartidaRapida = async function() {
-    ocultarMenusOnline();
-    
-    if (!db) {
-        await window.UI.alert("❌ No se pudo conectar con Firebase. Revisa tu conexión a internet.", "Error");
-        const pi = document.getElementById('pantalla-inicio');
-        if (pi) pi.style.display = 'flex';
-        return;
-    }
-
-    window.modoJuego = 'multiplayer';
-    mostrarLobbyEspera("BUSCANDO...", true);
-    
-    try {
-        db.ref('salas').orderByChild('estado').equalTo('esperando').once('value', async (snap) => {
-            let salaEncontrada = null;
-            if (snap && snap.exists()) {
-                snap.forEach(child => {
-                    const data = child.val();
-                    if (data && data.publica && (!data.juego || data.juego === 'truco') && !salaEncontrada) {
-                        salaEncontrada = child.key;
-                    }
-                });
-            }
-            
-            if (salaEncontrada) {
-                console.log("Conectando a sala pública: ", salaEncontrada);
-                unirseSalaFirebase(salaEncontrada, true);
-            } else {
-                console.log("No hay públicas, creando una...");
-                crearSalaFirebase(true);
-            }
-        }, (err) => {
-            console.warn("Fallo al buscar salas públicas, creando nueva:", err);
-            crearSalaFirebase(true);
-        });
-    } catch(err) {
-        console.warn("Excepción en búsqueda rápida, creando sala:", err);
-        crearSalaFirebase(true);
-    }
-};
-
-/**
- * Se une a una sala existente mediante código.
- */
-window.unirseSalaFirebase = async function(codigo, isPublica = false) {
-    if (!codigo || typeof codigo !== 'string') { await window.UI.alert("Ingresá un código, che."); return; }
-    codigo = codigo.trim().toUpperCase();
-    if (!/^[A-Z0-9]{1,12}$/.test(codigo)) {
-        await window.UI.alert("❌ Código inválido. Solo debe contener letras y números (máx 12 caracteres).");
-        return;
-    }
-    
-    ocultarMenusOnline();
-
-    if (!db) {
-        await window.UI.alert("❌ No se pudo conectar con Firebase. Revisa tu conexión a internet.", "Error");
-        const pi = document.getElementById('pantalla-inicio');
-        if (pi) pi.style.display = 'flex';
-        return;
-    }
-
-    window.modoJuego = 'multiplayer';
-    codigoSalaActual = codigo;
-    miRol = 'invitado';
-    window.miRol = miRol;
-    window.codigoSalaActual = codigoSalaActual;
-
-    mostrarLobbyEspera("CONECTANDO...", isPublica);
-
-    const roomRef = db.ref('salas/' + codigoSalaActual);
-
-    roomRef.once('value', async (snap) => {
-        if (!snap.exists()) {
-            quitarLobbyEspera();
-            await window.UI.alert("❌ ¡Esa sala no existe o ya caducó!", "Sala no encontrada");
-            const pi = document.getElementById('pantalla-inicio');
-            if (pi) pi.style.display = 'flex';
-            return;
-        }
-        const roomData = snap.val();
-        if (roomData.juego && roomData.juego !== 'truco') {
-            quitarLobbyEspera();
-            await window.UI.alert("❌ Ese código pertenece a otro juego (Conga Uruguaya).", "Sala incompatible");
-            const pi = document.getElementById('pantalla-inicio');
-            if (pi) pi.style.display = 'flex';
-            return;
-        }
-        if (roomData.estado !== 'esperando') {
-            quitarLobbyEspera();
-            if (!isPublica) {
-                await window.UI.alert("❌ La sala ya está ocupada o terminó.", "Sala no disponible");
-                const pi = document.getElementById('pantalla-inicio');
-                if (pi) pi.style.display = 'flex';
-            } else {
-                buscarPartidaRapida();
-            }
-            return;
-        }
-
-        // Configurar limpieza en desconexión
-        roomRef.child('estado').onDisconnect().set('jugador_desconectado');
-
-        roomRef.update({
-            estado: 'conectado',
-            invitadoName: game.config.nombreJugador || 'Invitado'
-        }).then(() => {
-            if (roomData.creadorName) {
-                game.config.nombreOponente = roomData.creadorName;
-                if (game.players[1]) game.players[1].name = roomData.creadorName;
-            }
-            guardarSesionLocal(codigoSalaActual, miRol);
-            quitarLobbyEspera();
-            
-            const pi = document.getElementById('pantalla-inicio');
-            if (pi) pi.style.display = 'none';
-            const chatToggle2 = document.getElementById('btn-chat-toggle');
-            if (chatToggle2) {
-                chatToggle2.style.display = 'inline-flex';
-                chatToggle2.classList.remove('hidden');
-            }
-            if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-                window.ChatManager.habilitarChat(true, codigoSalaActual);
-            }
-            const btnAb = document.getElementById('btn-abandonar');
-            if (btnAb) btnAb.style.display = 'block';
-            const actionsPanel = document.getElementById('actions-panel');
-            if (actionsPanel) actionsPanel.style.display = (window.innerWidth <= 768) ? 'flex' : 'block';
-            
-            // Sincronización del estado del motor (el invitado solo recibe)
-            roomRef.child('estado_maestro').on('value', (snap) => {
-                const data = snap.val();
-                if (data) asignarEstadoDesdeRed(data);
             });
-
-            window.myActionSeq = 0;
-            window.expectedRivalSeq = 0;
-
-            // Sincronizar solo acciones nuevas
-            const initTime = Date.now();
-            roomRef.child('acciones_host').orderByChild('ts').startAt(initTime).on('child_added', procesarAccionRed);
-            
-            attachTypingListener(codigoSalaActual, 'creador');
-            iniciarHeartbeat(codigoSalaActual, 'invitado', 'creador');
-            
-            if(isPublica) logJugada("Te conectaste a una partida pública.", "sistema");
-        }).catch(async (err) => {
-            quitarLobbyEspera();
-            console.error("Error al unirse a la sala:", err);
-            await window.UI.alert("❌ No se pudo conectar a la sala: " + (err.message || "Error"), "Error");
-            const pi = document.getElementById('pantalla-inicio');
-            if (pi) pi.style.display = 'flex';
+            if (!count) box.innerHTML = '<p style="font-size:.8rem;color:#888;font-style:italic">No hay salas públicas activas...</p>';
         });
-    }, async (err) => {
-        quitarLobbyEspera();
-        console.error("Error de consulta en Firebase:", err);
-        await window.UI.alert("❌ Error al consultar la sala: " + (err.message || "Error de red"), "Error");
-        const pi = document.getElementById('pantalla-inicio');
-        if (pi) pi.style.display = 'flex';
-    });
+    } catch (_) {}
+}
+
+window.crearSalaFirebase = async function (isPublica = false) {
+    ocultarMenusOnline();
+    if (!db) return errorConexion('❌ Sin conexión con Firebase.', 'Error');
+    window.modoJuego = 'multiplayer';
+    codigoSalaActual = window.codigoSalaActual = Math.random().toString(36).substring(2, 8).toUpperCase();
+    miRol = window.miRol = 'creador';
+    mostrarLobbyEspera(codigoSalaActual, isPublica);
+
+    const ref = _roomRef(); ref.onDisconnect().remove();
+    ref.set({ juego: 'truco', estado: 'esperando', publica: isPublica, timestamp: Date.now(), creadorName: game.config.nombreJugador || 'Jugador', config: { limitePuntos: game.config.limitePuntos || 30 } })
+        .then(() => {
+            guardarSesion(codigoSalaActual, miRol);
+            ref.child('estado').on('value', s => {
+                if (s.val() !== 'conectado') return;
+                ref.onDisconnect().cancel(); ref.child('estado').onDisconnect().set('jugador_desconectado');
+                entrarASalaUI(codigoSalaActual);
+                if (miRol === 'creador') { game.configurarJugadores(2); game.iniciarRonda(); window.myActionSeq = window.expectedRivalSeq = 0; sincronizarEstadoMotor(); }
+                ref.child('invitadoName').once('value', n => { if (n.val()) { game.config.nombreOponente = n.val(); if (game.players[1]) game.players[1].name = n.val(); renderJuego(); } });
+                renderJuego(); logJugada('🎮 ¡Rival Conectado!', 'sistema');
+                iniciarHeartbeat(codigoSalaActual, 'creador', 'invitado');
+            });
+            ref.child('acciones_in').orderByChild('ts').startAt(Date.now()).on('child_added', procesarAccionRed);
+        }).catch(err => errorConexion('❌ Error al crear sala: ' + (err.message || 'Red')));
 };
 
-function plainToCarta(obj) {
-    if (!obj) return null;
-    if (obj.oculto) {
-        // Carta "Ciega" para el rival (Anti-Cheat)
-        let c = new Carta(0, 'Reverso');
-        c.oculto = true;
-        return c;
-    }
-    let c = new Carta(obj.valor, obj.palo);
-    c.esPieza = obj.esPieza;
-    c.poder = obj.poder;
-    c.puntosEnvido = obj.puntosEnvido;
-    return c;
-}
+window.buscarPartidaRapida = async function () {
+    ocultarMenusOnline();
+    if (!db) return errorConexion('❌ Sin conexión con Firebase.');
+    window.modoJuego = 'multiplayer'; mostrarLobbyEspera('BUSCANDO...', true);
+    try {
+        db.ref('salas').orderByChild('estado').equalTo('esperando').once('value', snap => {
+            let found = null;
+            snap?.exists() && snap.forEach(c => { const d = c.val(); if (!found && d?.publica && (!d.juego || d.juego === 'truco')) found = c.key; });
+            found ? unirseSalaFirebase(found, true) : crearSalaFirebase(true);
+        }, () => crearSalaFirebase(true));
+    } catch (_) { crearSalaFirebase(true); }
+};
+
+window.unirseSalaFirebase = async function (codigo, isPublica = false) {
+    if (!codigo || typeof codigo !== 'string') { await window.UI.alert('Ingresá un código.'); return; }
+    codigo = codigo.trim().toUpperCase();
+    if (!GameStateManager.validarCodigoSala(codigo)) { await window.UI.alert('❌ Código inválido (solo letras y números, máx 12).'); return; }
+    ocultarMenusOnline();
+    if (!db) return errorConexion('❌ Sin conexión con Firebase.');
+    window.modoJuego = 'multiplayer'; codigoSalaActual = window.codigoSalaActual = codigo; miRol = window.miRol = 'invitado';
+    mostrarLobbyEspera('CONECTANDO...', isPublica);
+
+    const ref = _roomRef();
+    ref.once('value', async snap => {
+        if (!snap.exists()) return errorConexion('❌ Sala inexistente.', 'No encontrada');
+        const rd = snap.val();
+        if (rd.juego && rd.juego !== 'truco') return errorConexion('❌ Código de otro juego.', 'Incompatible');
+        if (rd.estado !== 'esperando') { setElDisp('lobby-espera', 'none'); return isPublica ? buscarPartidaRapida() : errorConexion('❌ Sala ocupada.', 'No disponible'); }
+        ref.child('estado').onDisconnect().set('jugador_desconectado');
+        ref.update({ estado: 'conectado', invitadoName: game.config.nombreJugador || 'Invitado' }).then(() => {
+            if (rd.creadorName) { game.config.nombreOponente = rd.creadorName; if (game.players[1]) game.players[1].name = rd.creadorName; }
+            guardarSesion(codigoSalaActual, miRol); entrarASalaUI(codigoSalaActual);
+            window.myActionSeq = window.expectedRivalSeq = 0;
+            enlazarCanalSala(ref, 'invitado', codigoSalaActual, true);
+            if (isPublica) logJugada('Conectado a partida pública.', 'sistema');
+        }).catch(err => errorConexion('❌ Error: ' + (err.message || 'Red')));
+    }, err => errorConexion('❌ Error: ' + (err.message || 'Red')));
+};
 
 function asignarEstadoDesdeRed(dataStr) {
-    let rawData;
-    try {
-        rawData = JSON.parse(dataStr);
-    } catch (e) {
-        console.error("❌ Error al parsear estado de red:", e);
-        window.isAwaitingStateSync = false;
-        return;
-    }
-    const data = miRol === 'invitado' ? aislarManoParaInvitado(rawData) : rawData;
-    window.lastServerData = data; // Guardamos para el renderJuego
-    
-    // SINCRONIZACIÓN DE SECUENCIA (Para evitar bloqueos de ID perdidos)
-    if (data && typeof data.lastSeq !== 'undefined') {
-        window.expectedRivalSeq = Math.max(window.expectedRivalSeq || 0, data.lastSeq);
-    }
-    
-    if (!data) return;
+    let raw; try { raw = JSON.parse(dataStr); } catch (_) { window.isAwaitingStateSync = false; return; }
+    const data = miRol === 'invitado' ? aislarManoParaInvitado(raw) : raw; if (!data) return;
+    window.lastServerData = data;
+    if (Number.isFinite(data.lastSeq)) window.expectedRivalSeq = Math.max(window.expectedRivalSeq || 0, data.lastSeq);
+    const prevR = game.idRonda || 0, myN = game.config.nombreJugador, oppN = game.config.nombreOponente;
+    game.importarEstado(data);
+    if (myN && myN !== 'TÚ') game.config.nombreJugador = myN;
+    if (oppN && oppN !== 'RIVAL') game.config.nombreOponente = oppN;
+    desbloquearSyncLocal(false);
 
-    game.mazo = (data.mazo || []).map(plainToCarta);
-    game.muestra = plainToCarta(data.muestra);
-    game.manoJugador = (data.manoJugador || []).map(plainToCarta);
-    game.manoOponente = (data.manoOponente || []).map(plainToCarta);
-    game.manoInicialJugador = (data.manoInicialJugador || []).map(plainToCarta);
-    game.manoInicialOponente = (data.manoInicialOponente || []).map(plainToCarta);
-    game.mesa = { 
-        jugador: plainToCarta(data.mesa?.jugador), 
-        oponente: plainToCarta(data.mesa?.oponente) 
-    };
-    
-    game.registroBazas = data.registroBazas || [];
-    game.manosGanadas = data.manosGanadas || { jugador:0, oponente:0, empates:0 };
-    game.puntosPartido = data.puntosPartido || { jugador:0, oponente:0 };
-    
-    // Detectar nueva ronda para disparar animación de reparto
-    const isNewRound = data.idRonda > (game.idRonda || 0);
-    game.idRonda = data.idRonda;
-    
-    game.fase = data.fase;
-    game.turno = data.turno;
-    game.envidoCantado = data.envidoCantado;
-    game.rondaTerminada = data.rondaTerminada;
-    game.apuestaTruco = data.apuestaTruco;
-    game.manoDelPartido = data.manoDelPartido;
-    game.partidoIniciado = data.partidoIniciado;
-    game.piezasActivas = data.piezasActivas || [];
-    game.paloMuestra = data.paloMuestra;
-
-    if (typeof data.numJugadores === 'number') {
-        game.numJugadores = data.numJugadores;
-    }
-    if (typeof data.turnoSeat === 'number') {
-        game.turnoSeat = data.turnoSeat;
-    }
-    if (typeof data.manoSeat === 'number') {
-        game.manoSeat = data.manoSeat;
-    }
-    if (data.mesaSlots && Array.isArray(data.mesaSlots)) {
-        game.mesaSlots = data.mesaSlots.map(plainToCarta);
-    }
-    if (data.players && Array.isArray(data.players)) {
-        game.players = data.players.map(p => ({
-            ...p,
-            hand: (p.hand || []).map(plainToCarta),
-            initialHand: (p.initialHand || []).map(plainToCarta)
-        }));
-    }
-    
-    // Unlock interaction as we have the latest server state
-    window.isAwaitingStateSync = false;
-    if (typeof toggleSyncOverlay === 'function') toggleSyncOverlay(false);
-    if (window.syncTimeout) { clearTimeout(window.syncTimeout); window.syncTimeout = null; }
-    
-    if (data.config) {
-        game.config.limitePuntos = data.config.limitePuntos;
-    }
-
-    if (isNewRound) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        window.animarReparto();
-    } else if (!window.isAnimatingDeal) {
-        renderJuego();
-    }
-    
-    // Si la mano cambió (nueva ronda), aseguramos limpiar mensajes de espera y botón de reparto
+    if (data.idRonda > prevR) { window.ocultarBotonRepartir?.(); window.animarReparto(); }
+    else if (!window.isAnimatingDeal) renderJuego();
     if (data.rondaTerminada === false) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
+        window.ocultarBotonRepartir?.();
+        if (game.manoJugador.length === 3 && !game.mesa.jugador && !game.mesa.oponente && window.UI.modal?.style.display === 'block' && /Esperando|Atención/.test(window.UI.title.innerText)) window.UI._hide();
     }
-    if (data.rondaTerminada === false && game.manoJugador.length === 3 && !game.mesa.jugador && !game.mesa.oponente) {
-        if (window.UI.modal && window.UI.modal.style.display === 'block') {
-            // No cerramos si es un modal de decisión crítica (Truco/Envido), solo avisos
-            if (window.UI.title.innerText.includes("Esperando") || window.UI.title.innerText.includes("Atención")) {
-                window.UI._hide();
-            }
-        }
-    }
-    
-    // Prevenir race conditions en llamadas asíncronas a manejarFinDeRondaUI
-    if (window._finDeRondaTimeout) {
-        clearTimeout(window._finDeRondaTimeout);
-        window._finDeRondaTimeout = null;
-    }
-
+    clearTimeout(window._finDeRondaTimeout);
     if (game.puntosPartido.jugador >= game.config.limitePuntos || game.puntosPartido.oponente >= game.config.limitePuntos) {
-        if (!game.partidoFinalizado && typeof verificarLimitesPartido === 'function') {
-            window._finDeRondaTimeout = setTimeout(verificarLimitesPartido, 500);
-        }
-    } else if (game.rondaTerminada && typeof window.manejarFinDeRondaUI === 'function') {
-        window._finDeRondaTimeout = setTimeout(() => {
-            window._finDeRondaTimeout = null;
-            if (game.rondaTerminada && !game.partidoFinalizado) {
-                window.manejarFinDeRondaUI();
-            }
-        }, 500);
+        if (!game.partidoFinalizado && typeof verificarLimitesPartido === 'function') window._finDeRondaTimeout = setTimeout(verificarLimitesPartido, 500);
+    } else if (game.rondaTerminada && window.manejarFinDeRondaUI) {
+        window._finDeRondaTimeout = setTimeout(() => { window._finDeRondaTimeout = null; if (game.rondaTerminada && !game.partidoFinalizado) window.manejarFinDeRondaUI(); }, 500);
     }
 }
 
-window.sincronizarEstadoMotor = function(extraData = {}) {
-    if (modoJuego !== 'multiplayer' || miRol !== 'creador') return;
-    
-    // ANTI-CHEAT: Sanitización de datos sensibles antes de enviarlos a Firebase
-    const snapObj = JSON.parse(JSON.stringify(game)); // Clon profundo
-
-    // El invitado NO debe saber mis cartas (manoJugador del Host)
-    if (snapObj.manoJugador) {
-        snapObj.manoJugador = snapObj.manoJugador.map(() => ({ oculto: true }));
-    }
-    if (snapObj.manoInicialJugador) {
-        snapObj.manoInicialJugador = snapObj.manoInicialJugador.map(() => ({ oculto: true }));
-    }
-
-    // Ocultar manos de jugadores en array universal
-    if (snapObj.players && Array.isArray(snapObj.players)) {
-        snapObj.players = snapObj.players.map(p => {
-            if (p.seat === 0) {
-                return {
-                    ...p,
-                    hand: (p.hand || []).map(() => ({ oculto: true })),
-                    initialHand: (p.initialHand || []).map(() => ({ oculto: true }))
-                };
-            }
-            return p;
-        });
-    }
-
-    // El invitado NO debe saber el resto del mazo (Anti-Cheat)
-    if (snapObj.mazo) {
-        snapObj.mazo = snapObj.mazo.map(() => ({ oculto: true }));
-    }
-
-    if (extraData.timerStartTime) snapObj.timerStartTime = extraData.timerStartTime;
-    
-    const snap = JSON.stringify(snapObj);
-    db.ref('salas/' + codigoSalaActual).update({ 
-        estado_maestro: snap,
-        lastUpdate: Date.now(),
-        lastSeq: window.myActionSeq // Informar al rival cuál es mi última secuencia procesada
-    }).then(() => {
-        // Liberar UI del Host localmente después de sincronizar exitosamente
-        desbloquearSyncLocal();
-    });
+window.sincronizarEstadoMotor = function (extra = {}) {
+    if (!isMulti() || miRol !== 'creador' || !db) return;
+    _roomRef().update({ estado_maestro: game.serializarParaInvitado(extra), lastUpdate: Date.now(), lastSeq: window.myActionSeq }).then(() => desbloquearSyncLocal());
 };
 
-window.enviarAccionFirebase = function(tipoAccion, payload) {
-    if (modoJuego !== 'multiplayer') return;
-    window.myActionSeq++; // Incrementar mi secuencia
-    const target = miRol === 'creador' ? 'acciones_host' : 'acciones_in';
-    const refPath = db.ref('salas/' + codigoSalaActual + '/' + target).push();
+window.enviarAccionFirebase = function (tipo, payload = {}) {
+    if (!isMulti() || !db) return;
+    window.myActionSeq++; window.isAwaitingStateSync = true; window.startSyncTimeout(miRol === 'creador' ? 5000 : 3000);
+    if (miRol === 'creador') { window.toggleSyncOverlay?.(true); window.updateSyncUIState?.(); }
+    _roomRef(miRol === 'creador' ? 'acciones_host' : 'acciones_in').push().set({ tipo, data: payload, sender: miRol, ts: Date.now(), seq: window.myActionSeq });
+};
 
-    // Bloquear UI mientras se sincroniza
-    window.isAwaitingStateSync = true;
-    // El overlay visual solo aplica al creador: él escribe el estado maestro y espera confirmación.
-    // El invitado solo manda una acción y espera recibir el estado del creador vía asignarEstadoDesdeRed.
-    const timeoutMs = miRol === 'creador' ? 5000 : 3000;
-    window.startSyncTimeout(timeoutMs);
+window.desbloquearSyncLocal = function (render = true) {
+    window.isAwaitingStateSync = false; window.toggleSyncOverlay?.(false);
+    clearTimeout(window.syncTimeout); window.syncTimeout = null;
+    if (render) renderJuego();
+};
+
+function aplicarPuntosHost(pYo, pRiv, fin = false) {
     if (miRol === 'creador') {
-        if (typeof toggleSyncOverlay === 'function') toggleSyncOverlay(true);
-        if (typeof updateSyncUIState === 'function') updateSyncUIState();
-    }
-
-    refPath.set({ 
-        tipo: tipoAccion, 
-        data: payload || {}, 
-        sender: miRol,
-        ts: Date.now(),
-        seq: window.myActionSeq // Enviar el ID de secuencia
-    });
-};
-
-window.desbloquearSyncLocal = function() {
-    window.isAwaitingStateSync = false;
-    if (typeof toggleSyncOverlay === 'function') toggleSyncOverlay(false);
-    
-    if (window.syncTimeout) {
-        clearTimeout(window.syncTimeout);
-        window.syncTimeout = null;
-    }
-    renderJuego();
-};
+        if (pYo) game.puntosPartido.jugador += pYo;
+        if (pRiv) game.puntosPartido.oponente += pRiv;
+        if (fin) game.rondaTerminada = true; else game.fase = 'truco';
+        sincronizarEstadoMotor();
+    } else if (fin) game.rondaTerminada = true; else game.fase = 'truco';
+}
 
 async function procesarAccionRed(snap) {
-    const accion = snap.val();
-    if (!accion || accion.sender === miRol) return; // Ignorar mis propias acciones reenviadas
-    
-    // VALIDACIÓN DE SECUENCIA PARA EVITAR REPETICIONES U OMISIONES
-    const seq = typeof accion.seq === 'number' ? accion.seq : 0;
-    const expectedSeq = typeof window.expectedRivalSeq === 'number' ? window.expectedRivalSeq : 0;
-    
-    if (seq > 0 && seq <= expectedSeq) {
-        console.warn(`Mensaje repetido o viejo ignorado: ${accion.tipo} (Seq: ${seq}, Esperábamos > ${expectedSeq})`);
-        return; 
-    }
-    
-    // Si hay un salto, actualizamos
-    if (seq > expectedSeq + 1) {
-        console.warn(`¡Salto de secuencia detectado! (${expectedSeq} -> ${seq}).`);
-    }
-    
-    if (seq > 0) {
-        window.expectedRivalSeq = seq; // Actualizar secuencia esperada
-    }
+    const a = snap.val(); if (!a || a.sender === miRol) return;
+    const seq = GameStateManager.filtrarSecuencia(a.seq, window.expectedRivalSeq);
+    if (!seq.accept) return;
+    window.expectedRivalSeq = seq.nextExpected;
+    const t = a.tipo, d = a.data || {};
 
-    // Evitar procesar paquetes muy viejos (más de 10s de lag) para no causar desincronización
-    const delta = Date.now() - accion.ts;
-    
-    const t = accion.tipo;
-    const d = accion.data;
-    
     if (t === 'jugar_carta') {
-        window.resetTimer(); // El rival ya jugó, paro mi espera visual
-        let targetIndex = d.index;
-        if (d.carta && game.players && game.players[1] && Array.isArray(game.players[1].hand)) {
-            const foundIdx = game.players[1].hand.findIndex(c => c && c.valor === d.carta.valor && c.palo === d.carta.palo);
-            if (foundIdx !== -1) targetIndex = foundIdx;
-        }
-        const cartaJugada = game.jugarCarta('oponente', targetIndex);
-        if (cartaJugada) {
-            const nombre = cartaJugada.getNombreCriollo(game.paloMuestra, game.piezasActivas);
-            logJugada(`🌐 Rival juega ${nombre}`, 'rival');
-        }
+        window.resetTimer(); let idx = d.index;
+        if (d.carta && game.players[1]) { const fi = game.players[1].hand.findIndex(c => c && c.valor === d.carta.valor && c.palo === d.carta.palo); if (fi !== -1) idx = fi; }
+        const c = game.jugarCarta('oponente', idx);
+        if (c) logJugada(`🌐 Rival juega ${c.getNombreCriollo(game.paloMuestra, game.piezasActivas)}`, 'rival');
         renderJuego();
-        
         if (miRol === 'creador') {
-            sincronizarEstadoMotor({ timerStartTime: Date.now() }); 
-            if (game.mesa.jugador && game.mesa.oponente) {
-                await verificarResolucionMesa(); 
-                sincronizarEstadoMotor({ timerStartTime: Date.now() });
-            }
+            sincronizarEstadoMotor({ timerStartTime: Date.now() });
+            if (game.mesa.jugador && game.mesa.oponente) { await verificarResolucionMesa(); sincronizarEstadoMotor({ timerStartTime: Date.now() }); }
         }
-    }
-    // ... resto del switch de acciones adaptado ...
-    else if (t === 'canto') {
+    } else if (t === 'canto') {
         window.resetTimer();
-        if (d.tipo === 'envido' || d.tipo === 'real_envido' || d.tipo === 'falta_envido') {
-            game.envidoCantado = true;
-            if (window.audio) window.audio.play(d.tipo === 'real_envido' ? 'real_envido' : (d.tipo === 'falta_envido' ? 'falta_envido' : 'envido'));
-            procesarCantoEnvidoRed(d);
-        }
-        else if (d.tipo === 'truco') {
-            if (window.audio) window.audio.play('truco');
-            procesarCantoTrucoRed(d);
-        }
-    }
-    else if (t === 'canto_subida') {
-        if (window.audio && typeof window.audio.play === 'function') window.audio.play('truco'); // Los gritos de subida también disparan sonido
-        window.resetTimer();
-        procesarCantoSubidaRed(d);
-    }
-    else if (t === 'respuesta_canto') {
-        window.resetTimer();
-        procesarRespuestaCantoRed(d);
-        if (miRol === 'creador') sincronizarEstadoMotor();
-    }
+        if (d.tipo === 'truco') { playSfx('truco'); procesarCantoTrucoRed(d); }
+        else if (/envido/.test(d.tipo)) { game.envidoCantado = true; playSfx(d.tipo); procesarCantoEnvidoRed(d); }
+    } else if (t === 'canto_subida') { playSfx('truco'); window.resetTimer(); procesarCantoSubidaRed(d); }
+    else if (t === 'respuesta_canto') { window.resetTimer(); procesarRespuestaCantoRed(d); }
     else if (t === 'accion') {
         if (d.tipo === 'mazo') {
-            await window.UI.alert(`🌐 Rival se fue al mazo.<br>(+${d.cost || 1} Pts para ti)`);
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += (d.cost || 1);
-                game.rondaTerminada = true;
-                sincronizarEstadoMotor();
-            }
-            game.rondaTerminada = true;
-            renderJuego();
-            await window.manejarFinDeRondaUI();
-        } else if (d.tipo === 'canta_flor') {
-            if (window.audio && typeof window.audio.play === 'function') window.audio.play('flor');
-            window.resetTimer();
-            game.envidoCantado = true;
-            procesarCantoFlorRed(d);
-        } else if (d.tipo === 'respuesta_flor') {
-            if (d.aceptada) window.audio.play('flor');
-            procesarRespuestaFlorRed(d);
-        } else if (d.tipo === 'repartir' && miRol === 'creador') {
-            if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-            game.iniciarRonda();
-            sincronizarEstadoMotor({ timerStartTime: Date.now() });
-            window.animarReparto();
-        }
-    }
-    else if (t === 'chat') {
-        if (window.ChatManager && typeof window.ChatManager.recibirMensajeRemoto === 'function') {
-            window.ChatManager.recibirMensajeRemoto({
-                id: `legacy_${accion.ts || Date.now()}`,
-                autor: game.config?.nombreOponente || 'Rival',
-                asiento: miRol === 'creador' ? 1 : 0,
-                rol: accion.sender || (miRol === 'creador' ? 'invitado' : 'creador'),
-                texto: d.msg || '',
-                tipo: 'texto',
-                timestamp: accion.ts || Date.now()
-            });
-        } else {
-            logJugada(`💬 Rival: ${d.msg}`, 'rival');
-            if (window.audio) window.audio.play('chat-message');
-        }
-    }
-    else if (t === 'abandonar_sala' || t === 'jugador_desconectado' || t === 'ganar_por_abandono') {
+            const pts = (Number.isFinite(d.cost) && d.cost > 0) ? d.cost : 1;
+            await window.UI.alert(`🌐 Rival al mazo (+${pts} Pts).`);
+            aplicarPuntosHost(pts, 0, true); renderJuego(); await window.manejarFinDeRondaUI();
+        } else if (d.tipo === 'canta_flor') { playSfx('flor'); window.resetTimer(); game.envidoCantado = true; procesarCantoFlorRed(d); }
+        else if (d.tipo === 'respuesta_flor') { if (d.aceptada) playSfx('flor'); procesarRespuestaFlorRed(d); }
+        else if (d.tipo === 'repartir' && miRol === 'creador') { window.ocultarBotonRepartir?.(); game.iniciarRonda(); sincronizarEstadoMotor({ timerStartTime: Date.now() }); window.animarReparto(); }
+    } else if (t === 'chat') {
+        if (window.ChatManager?.recibirMensajeRemoto) window.ChatManager.recibirMensajeRemoto({ id: `legacy_${a.ts || Date.now()}`, autor: game.config.nombreOponente || 'Rival', asiento: 1 - _mySeat(), rol: a.sender || 'rival', texto: d.msg || '', tipo: 'texto', timestamp: a.ts || Date.now() });
+        else { logJugada(`💬 Rival: ${d.msg}`, 'rival'); playSfx('chat-message'); }
+    } else if (/abandonar_sala|jugador_desconectado|ganar_por_abandono/.test(t)) {
         detenerHeartbeat();
-        const msg = t === 'abandonar_sala' ? "El oponente ha abandonado la partida." : (t === 'ganar_por_abandono' ? "Has ganado porque el rival no respondió a tiempo." : "El oponente se ha desconectado.");
-        await window.UI.alert(`${msg} 🏆 ¡Victoria por abandono!`, "Fin de Partida");
-        location.reload(); 
-    }
-    else if (t === 'pedir_revancha') {
-        if (window.esperandoRespuestaRevancha) {
-            // Choque positivo: Ambos pidieron revancha al mismo tiempo
-            window.esperandoRespuestaRevancha = false;
-            enviarAccionFirebase('respuesta_revancha', { aceptada: true });
-            reiniciarPartidoLocal();
-            return;
-        }
-
-        const aceptar = await window.UI.confirm("El oponente quiere una revancha.<br>¿Aceptás el desafío?");
-        if (aceptar) {
-            enviarAccionFirebase('respuesta_revancha', { aceptada: true });
-            reiniciarPartidoLocal();
-        } else {
-            enviarAccionFirebase('respuesta_revancha', { aceptada: false });
-        }
-    }
-    else if (t === 'respuesta_revancha') {
+        await window.UI.alert('🏆 ¡Victoria por abandono!', 'Fin de Partida'); location.reload();
+    } else if (t === 'pedir_revancha') {
+        if (window.esperandoRespuestaRevancha) { window.esperandoRespuestaRevancha = false; enviarAccionFirebase('respuesta_revancha', { aceptada: true }); reiniciarPartidoLocal(); return; }
+        const ok = await window.UI.confirm('El rival pide revancha. ¿Aceptás?');
+        enviarAccionFirebase('respuesta_revancha', { aceptada: ok }); if (ok) reiniciarPartidoLocal();
+    } else if (t === 'respuesta_revancha') {
         window.esperandoRespuestaRevancha = false;
-        if (d.aceptada) {
-            await window.UI.alert("¡Revancha aceptada! Preparando el mazo...");
-            reiniciarPartidoLocal();
-        } else {
-            await window.UI.alert("El rival no aceptó la revancha.");
-        }
+        await window.UI.alert(d.aceptada ? '¡Revancha aceptada!' : 'Revancha rechazada.');
+        if (d.aceptada) reiniciarPartidoLocal();
     }
 }
 
-// Helpers para modularizar el proceso de red
 async function procesarCantoEnvidoRed(d) {
-    const tipoCanto = d.tipo || 'envido';
-    const cantosNombres = {
-        'envido': '¡Envido!',
-        'real_envido': '¡Real Envido!',
-        'falta_envido': '¡Falta Envido!'
-    };
-    const nombreCanto = cantosNombres[tipoCanto] || '¡Envido!';
-    const ptsFalta = typeof game.calcPuntosFalta === 'function' ? game.calcPuntosFalta() : 15;
-    const ptsBase = d.valor_pts || (tipoCanto === 'real_envido' ? 3 : (tipoCanto === 'falta_envido' ? ptsFalta : 2));
-
-    if (game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).tieneFlor) {
-        await window.UI.alert(`🌐 Rival cantó ${nombreCanto}, pero tú tienes ¡FLOR!<br>(Se anula el Envido y cobras 3 pts)`, "Salto de Flor");
-        enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'tengo_flor' });
-        if (miRol === 'creador') {
-            game.puntosPartido.jugador += 3;
-            game.fase = 'truco';
-            sincronizarEstadoMotor();
-        }
+    const tipo = d.tipo || 'envido', nom = { envido: '¡Envido!', real_envido: '¡Real Envido!', falta_envido: '¡Falta Envido!' }[tipo] || '¡Envido!';
+    const falta = game.calcPuntosFalta(), base = d.valor_pts || (tipo === 'real_envido' ? 3 : tipo === 'falta_envido' ? falta : 2), calc = _miCalc();
+    if (calc.tieneFlor) {
+        await window.UI.alert(`🌐 Rival cantó ${nom}, pero tenés ¡FLOR! (+3 pts)`, 'Salto de Flor');
+        enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'tengo_flor' }); aplicarPuntosHost(3, 0);
     } else {
-        const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-        
-        const opciones = [
-            { label: "QUIERO", value: "1", success: true, primary: true },
-            { label: "NO QUIERO", value: "2", neutral: true }
-        ];
-
-        if (tipoCanto === 'envido') {
-            opciones.push({ label: "Real Envido (3 pts más)", value: "4" });
-            opciones.push({ label: `Falta Envido (${ptsFalta} pts)`, value: "5", danger: true });
-        } else if (tipoCanto === 'real_envido') {
-            opciones.push({ label: `Falta Envido (${ptsFalta} pts)`, value: "5", danger: true });
-        }
-
-        const accionOpt = await window.UI.options(`Rival: ${nombreCanto}<br>Tus puntos: ${misPtos}`, opciones);
-        
-        if (accionOpt === '1') {
-            enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'quiero', susPtos: misPtos, apuestaFinal: ptsBase });
-            resolverEnvidoRed(misPtos, d.pts, ptsBase);
-        } else if (accionOpt === '2') {
-            const ptsNoQuiero = 1;
-            enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'no_quiero', ptsRival: ptsNoQuiero });
-            if (miRol === 'creador') { 
-                game.puntosPartido.oponente += ptsNoQuiero; 
-                game.fase = 'truco'; 
-                sincronizarEstadoMotor(); 
-            } else {
-                game.fase = 'truco';
-            }
-        } else {
-            // Envío subida...
-            const nuevaApue = accionOpt === '4' ? (ptsBase + 3) : ptsFalta;
-            const labelSuba = accionOpt === '4' ? 'Real Envido' : 'Falta Envido';
-            enviarAccionFirebase('canto_subida', { tipo: 'envido', canto: labelSuba, apuestaTotal: nuevaApue, misPtos: misPtos, apuestaPrevia: ptsBase });
-        }
-    }
-    renderJuego();
-}
-
-async function resolverEnvidoRed(mis, sus, premio) {
-    const yoGano = mis > sus || (mis === sus && game.manoDelPartido === 'jugador');
-    if (miRol === 'creador') {
-        if (yoGano) game.puntosPartido.jugador += premio;
-        else game.puntosPartido.oponente += premio;
-        game.fase = 'truco';
-        sincronizarEstadoMotor();
-    } else {
-        game.fase = 'truco'; // Sincronización local para el invitado
-    }
-    desbloquearSyncLocal();
-    await window.UI.alert(yoGano ? `¡Ganaste el Envido! (${mis} vs ${sus})` : `Perdiste el Envido (${mis} vs ${sus})`);
-    setTimeout(() => { if (window.UI.modal.style.display === 'block') window.UI._hide(); }, 3000);
-    renderJuego();
-}
-
-function detenerHeartbeat() {
-    if (window.heartbeatInterval) {
-        clearInterval(window.heartbeatInterval);
-        window.heartbeatInterval = null;
-    }
-    if (window.rivalPresenceSubscription) {
-        const rivalPresenceRef = db.ref(`salas/${codigoSalaActual}/presence/${miRol === 'creador' ? 'invitado' : 'creador'}`);
-        rivalPresenceRef.off('value', window.rivalPresenceSubscription);
-        window.rivalPresenceSubscription = null;
-    }
-    const reconnectingOverlay = document.getElementById('overlay-reconnecting');
-    if (reconnectingOverlay) reconnectingOverlay.style.display = 'none';
-}
-
-function reiniciarPartidoLocal() {
-    if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-    game.puntosPartido.jugador = 0;
-    game.puntosPartido.oponente = 0;
-    game.partidoFinalizado = false;
-    game.partidoIniciado = false;
-    if (miRol === 'creador') {
-        game.iniciarRonda();
-        sincronizarEstadoMotor();
-    }
-    renderJuego();
-}
-
-window.finalizarSalaFirebase = function() {
-    if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-    if (modoJuego !== 'multiplayer' || !codigoSalaActual) return;
-    
-    detenerHeartbeat();
-    if (miRol === 'creador') {
-        db.ref('salas/' + codigoSalaActual).update({ estado: 'finalizado' });
-    }
-    
-    // Mostrar controles de post-partida
-    const btnRevancha = document.createElement('button');
-    btnRevancha.className = 'btn-primary';
-    btnRevancha.style.background = 'var(--gold)';
-    btnRevancha.style.color = 'black';
-    btnRevancha.innerText = "🔄 Pedir Revancha";
-    btnRevancha.onclick = () => {
-        window.esperandoRespuestaRevancha = true;
-        enviarAccionFirebase('pedir_revancha');
-        btnRevancha.disabled = true;
-        btnRevancha.innerText = "Esperando al rival...";
-    };
-
-    const btnLobby = document.createElement('button');
-    btnLobby.className = 'btn-primary';
-    btnLobby.style.background = '#c0392b';
-    btnLobby.innerText = "🚪 Salir al Lobby";
-    btnLobby.onclick = () => {
-        borrarSesionLocal();
-        location.reload();
-    };
-
-    const feed = document.getElementById('game-feed');
-    if (feed) {
-        const div = document.createElement('div');
-        div.style.padding = '20px';
-        div.style.display = 'flex';
-        div.style.flexDirection = 'column';
-        div.style.gap = '10px';
-        div.appendChild(btnRevancha);
-        div.appendChild(btnLobby);
-        feed.prepend(div);
-    }
-};
-
-function mostrarLobbyEspera(codigo, isPublica) {
-    const inicioEl = document.getElementById('pantalla-inicio');
-    if (inicioEl) inicioEl.style.display = 'none';
-
-    const lobby = document.getElementById('lobby-espera') || crearElementoLobby();
-    lobby.style.display = 'flex';
-    const codEl = document.getElementById('lobby-codigo');
-    if (codEl) codEl.innerText = codigo;
-    const tipoEl = document.getElementById('lobby-tipo');
-    if (tipoEl) tipoEl.innerText = isPublica ? "Buscando oponente público..." : "Esperando a tu rival...";
-}
-
-function quitarLobbyEspera() {
-    const lobby = document.getElementById('lobby-espera');
-    if (lobby) lobby.style.display = 'none';
-}
-
-window.cancelarLobbyEspera = function() {
-    quitarLobbyEspera();
-    borrarSesionLocal();
-    if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-        window.ChatManager.habilitarChat(false, null);
-    }
-    try {
-        if (codigoSalaActual && db && miRol === 'creador') {
-            db.ref('salas/' + codigoSalaActual).remove();
-        }
-    } catch(e) {}
-    codigoSalaActual = null;
-    miRol = null;
-    window.codigoSalaActual = null;
-    window.miRol = null;
-    window.modoJuego = 'singleplayer';
-    const inicioEl = document.getElementById('pantalla-inicio');
-    if (inicioEl) inicioEl.style.display = 'flex';
-};
-
-function crearElementoLobby() {
-    let div = document.getElementById('lobby-espera');
-    if (div) return div;
-    
-    div = document.createElement('div');
-    div.id = 'lobby-espera';
-    div.className = 'glass';
-    div.style.position = 'fixed';
-    div.style.top = '50%';
-    div.style.left = '50%';
-    div.style.transform = 'translate(-50%, -50%)';
-    div.style.zIndex = '60000';
-    div.style.textAlign = 'center';
-    div.style.display = 'none';
-    div.style.flexDirection = 'column';
-    div.style.gap = '18px';
-    div.style.minWidth = '320px';
-    div.style.maxWidth = '90vw';
-    div.style.boxShadow = '0 15px 50px rgba(0,0,0,0.85)';
-    div.style.border = '1px solid var(--gold)';
-
-    div.innerHTML = `
-        <h2 id="lobby-tipo" style="color:var(--gold); margin:0;">Esperando Rival</h2>
-        <div style="font-size: 2.8rem; font-weight: bold; color: var(--gold); letter-spacing: 5px; font-family: monospace;" id="lobby-codigo">---</div>
-        <p style="margin:0; font-size:0.9rem; color:#ccc;">Compartí este código con tu amigo para que se una al paño.</p>
-        <div class="loader" style="margin: 5px auto;"></div>
-        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-            <button class="btn-primary" style="background: var(--gold); color: black; font-weight: bold; padding: 10px 15px;" onclick="window.copyRoomLink()">📋 Copiar Enlace</button>
-            <button class="btn-primary" style="background: #c0392b; padding: 10px 15px;" onclick="window.cancelarLobbyEspera()">❌ Cancelar</button>
-        </div>
-    `;
-    document.body.appendChild(div);
-    return div;
-}
-
-// Funciones placeholder que faltaban asignar o conectar bien
-async function procesarCantoTrucoRed(d) {
-    const opciones = [
-        { label: "QUIERO", value: "quiero", success: true, primary: true },
-        { label: "NO QUIERO", value: "no_quiero", neutral: true }
-    ];
-
-    if (d.sigNivel === 'truco') {
-        opciones.push({ label: "¡RETRUCO! (3 pts)", value: "retruco", danger: true });
-    } else if (d.sigNivel === 'retruco') {
-        opciones.push({ label: "¡VALE 4! (4 pts)", value: "vale4", danger: true });
-    }
-
-    const eleccion = await window.UI.options(`🌐 Rival: ¡${d.canto}!<br><br>¿Qué respondes?`, opciones, `Canto de Truco`);
-
-    if (eleccion === 'quiero') {
-        if (miRol === 'creador') {
-            game.apuestaTruco.valor = d.sigValor;
-            game.apuestaTruco.estado = d.sigNivel;
-            game.apuestaTruco.turnoCantar = 'jugador';
-            sincronizarEstadoMotor();
-        } else {
-            game.apuestaTruco.valor = d.sigValor;
-            game.apuestaTruco.estado = d.sigNivel;
-            game.apuestaTruco.turnoCantar = 'jugador';
-        }
-        enviarAccionFirebase('respuesta_canto', { tipo: 'truco', resp: 'quiero', valorAceptado: d.sigValor, nivelAceptado: d.sigNivel });
-        game.fase = 'truco';
-        desbloquearSyncLocal();
-    } else if (eleccion === 'retruco' || eleccion === 'vale4') {
-        const nextCanto = eleccion === 'retruco' ? 'Retruco' : 'Vale Cuatro';
-        const nextSigValor = eleccion === 'retruco' ? 3 : 4;
-        const nextSigNivel = eleccion === 'retruco' ? 'retruco' : 'vale4';
-
-        if (miRol === 'creador') {
-            game.apuestaTruco.estado = d.sigNivel;
-            game.apuestaTruco.turnoCantar = 'jugador';
-        }
-        window.isAwaitingStateSync = true;
-        window.startSyncTimeout();
-        if (window.audio && typeof window.audio.play === 'function') {
-            window.audio.play(nextSigNivel === 'vale4' ? 'vale_4' : nextSigNivel);
-        }
-        enviarAccionFirebase('canto', {
-            tipo: 'truco',
-            nivel: d.sigNivel,
-            sigValor: nextSigValor,
-            sigNivel: nextSigNivel,
-            canto: nextCanto
-        });
-        await window.UI.alert(`🗣️ Tú: ¡${nextCanto}!<br>(Esperando respuesta por la red...)`);
-        game.apuestaTruco.turnoCantar = 'oponente';
-        game.fase = 'truco';
-    } else {
-        if (miRol === 'creador') {
-            game.puntosPartido.oponente += game.apuestaTruco.valor;
-            game.rondaTerminada = true;
-            sincronizarEstadoMotor();
-        }
-        game.rondaTerminada = true; // Forzar local para UI freeze fix
-        enviarAccionFirebase('respuesta_canto', { tipo: 'truco', resp: 'no_quiero' });
-        desbloquearSyncLocal();
-        await window.manejarFinDeRondaUI();
+        const opts = [{ label: 'QUIERO', value: '1', success: true, primary: true }, { label: 'NO QUIERO', value: '2', neutral: true }];
+        if (tipo === 'envido') opts.push({ label: 'Real Envido (+3)', value: '4' }, { label: `Falta Envido (${falta})`, value: '5', danger: true });
+        else if (tipo === 'real_envido') opts.push({ label: `Falta Envido (${falta})`, value: '5', danger: true });
+        const act = await window.UI.options(`Rival: ${nom}<br>Tus puntos: ${calc.puntos}`, opts);
+        if (act === '1') { enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'quiero', susPtos: calc.puntos, apuestaFinal: base }); resolverEnvidoRed(calc.puntos, d.pts, base); }
+        else if (act === '2') { enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'no_quiero', ptsRival: 1 }); aplicarPuntosHost(0, 1); }
+        else enviarAccionFirebase('canto_subida', { tipo: 'envido', canto: act === '4' ? 'Real Envido' : 'Falta Envido', apuestaTotal: act === '4' ? base + 3 : falta, misPtos: calc.puntos, apuestaPrevia: base });
     }
     renderJuego();
 }
 
 async function procesarCantoSubidaRed(d) {
-    const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-    const lossPts = d.apuestaPrevia || 2;
-    const ptsFalta = typeof game.calcPuntosFalta === 'function' ? game.calcPuntosFalta() : 15;
-    
-    const opciones = [
-        { label: "QUIERO", value: "1", primary: true, success: true },
-        { label: `SON BUENAS (Pierdes ${lossPts})`, value: "2", neutral: true }
-    ];
+    const mis = _miCalc().puntos, loss = d.apuestaPrevia || 2, falta = game.calcPuntosFalta();
+    const opts = [{ label: 'QUIERO', value: '1', primary: true, success: true }, { label: `SON BUENAS (-${loss})`, value: '2', neutral: true }];
+    if (d.canto === 'Real Envido') opts.push({ label: `Falta Envido (${falta})`, value: '5', danger: true });
+    const act = await window.UI.options(`🌐 Rival: ¡${d.canto}! (${d.apuestaTotal} pts)<br>Tus puntos: ${mis}`, opts, 'Subida');
+    if (act === '1') { enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'quiero', susPtos: mis, apuestaFinal: d.apuestaTotal }); resolverEnvidoRed(mis, d.misPtos || 0, d.apuestaTotal); }
+    else if (act === '5') enviarAccionFirebase('canto_subida', { tipo: 'envido', canto: 'Falta Envido', apuestaTotal: falta, misPtos: mis, apuestaPrevia: d.apuestaTotal });
+    else { enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'no_quiero', ptsRival: loss }); aplicarPuntosHost(0, loss); }
+}
 
-    if (d.canto === 'Real Envido') {
-        opciones.push({ label: `Falta Envido (${ptsFalta} pts)`, value: "5", danger: true });
-    }
+async function resolverEnvidoRed(mis, sus, premio) {
+    const win = mis > sus || (mis === sus && game.manoDelPartido === 'jugador');
+    aplicarPuntosHost(win ? premio : 0, win ? 0 : premio); desbloquearSyncLocal();
+    await autoAlert(win ? `¡Ganaste el Envido! (${mis} vs ${sus})` : `Perdiste el Envido (${mis} vs ${sus})`); renderJuego();
+}
 
-    const accionOpt = await window.UI.options(
-        `🌐 Rival: ¡${d.canto}!<br>Apuesta actual: ${d.apuestaTotal} pts.<br>Tus puntos: ${misPtos} pts.`,
-        opciones,
-        "Rival sube la Apuesta"
-    );
-    
-    if (accionOpt === '1') {
-        enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'quiero', susPtos: misPtos, apuestaFinal: d.apuestaTotal });
-        resolverEnvidoRed(misPtos, d.misPtos || 0, d.apuestaTotal);
-    } else if (accionOpt === '5') {
-        enviarAccionFirebase('canto_subida', { tipo: 'envido', canto: 'Falta Envido', apuestaTotal: ptsFalta, misPtos: misPtos, apuestaPrevia: d.apuestaTotal });
+async function procesarCantoTrucoRed(d) {
+    const opts = [{ label: 'QUIERO', value: 'quiero', success: true, primary: true }, { label: 'NO QUIERO', value: 'no_quiero', neutral: true }];
+    if (d.sigNivel === 'truco') opts.push({ label: '¡RETRUCO! (3 pts)', value: 'retruco', danger: true });
+    else if (d.sigNivel === 'retruco') opts.push({ label: '¡VALE 4! (4 pts)', value: 'vale4', danger: true });
+    const el = await window.UI.options(`🌐 Rival: ¡${d.canto}!`, opts, 'Truco');
+    if (el === 'quiero') {
+        game.apuestaTruco = { valor: d.sigValor, estado: d.sigNivel, turnoCantar: 'jugador' };
+        if (miRol === 'creador') sincronizarEstadoMotor();
+        enviarAccionFirebase('respuesta_canto', { tipo: 'truco', resp: 'quiero', valorAceptado: d.sigValor, nivelAceptado: d.sigNivel });
+        game.fase = 'truco'; desbloquearSyncLocal();
+    } else if (el === 'retruco' || el === 'vale4') {
+        const nC = el === 'retruco' ? 'Retruco' : 'Vale Cuatro', nV = el === 'retruco' ? 3 : 4;
+        game.apuestaTruco = { valor: d.sigValor, estado: d.sigNivel, turnoCantar: 'oponente' };
+        window.isAwaitingStateSync = true; window.startSyncTimeout(); playSfx(el === 'vale4' ? 'vale_4' : el);
+        enviarAccionFirebase('canto', { tipo: 'truco', nivel: d.sigNivel, sigValor: nV, sigNivel: el, canto: nC });
+        await window.UI.alert(`🗣️ Tú: ¡${nC}!<br>(Esperando...)`); game.fase = 'truco';
     } else {
-        enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'no_quiero', ptsRival: lossPts });
-        if (miRol === 'creador') {
-            game.puntosPartido.oponente += lossPts;
-            game.fase = 'truco';
-            sincronizarEstadoMotor();
-        }
+        const fp = Math.max(1, (d.sigValor || (game.apuestaTruco.valor + 1)) - 1);
+        aplicarPuntosHost(0, fp, true); enviarAccionFirebase('respuesta_canto', { tipo: 'truco', resp: 'no_quiero', ptsGanador: fp });
+        desbloquearSyncLocal(); await window.manejarFinDeRondaUI();
     }
+    renderJuego();
 }
 
 async function procesarRespuestaCantoRed(d) {
+    const mis = _miCalc().puntos;
     if (d.tipo === 'envido') {
-        if (d.resp === 'quiero') {
-            const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-            resolverEnvidoRed(misPtos, d.susPtos, d.apuestaFinal);
-        } else if (d.resp === 'no_quiero') {
-            const pts = d.ptsRival || 1;
-            await window.UI.alert(`🌐 El rival se achicó. (+${pts} pt para ti)`);
-            setTimeout(() => { if (window.UI.modal.style.display === 'block') window.UI._hide(); }, 3000);
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += pts;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            }
-            desbloquearSyncLocal();
-        } else if (d.resp === 'tengo_flor') {
-            await window.UI.alert("🌐 Rival: ¡Tengo FLOR! 🌸<br>Anula el Envido y el rival cobra 3 Pts.");
-            setTimeout(() => { if (window.UI.modal.style.display === 'block') window.UI._hide(); }, 3000);
-            if (miRol === 'creador') {
-                game.puntosPartido.oponente += 3;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            }
-            desbloquearSyncLocal();
-        } else if (d.resp === 'con_flor_me_achico') {
-            await window.UI.alert("🌐 Rival: 'Con Flor me Achico'. Ganás 3 Pts.");
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += 3;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            } else {
-                game.fase = 'truco';
-            }
-            desbloquearSyncLocal();
-        } else if (d.resp === 'no_flor') {
-            await window.UI.alert("🌐 Rival no tiene Flor. ¡Cobrás 3 Pts redonditos! 🌸");
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += 3;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            } else {
-                game.fase = 'truco';
-            }
-            desbloquearSyncLocal();
-        } else if (d.resp === 'quiero_contra_flor') {
-            const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-            resolverFlorRed(misPtos, d.susPtos, true);
-        } else if (d.resp === 'achico_contra_flor') {
-            await window.UI.alert("🌐 Rival se achicó en la Contra Flor. ¡Cobrás 3 Pts! 🌸");
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += 3;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            } else {
-                game.fase = 'truco';
-            }
-            desbloquearSyncLocal();
+        if (d.resp === 'quiero') resolverEnvidoRed(mis, d.susPtos, d.apuestaFinal);
+        else if (d.resp === 'quiero_contra_flor') resolverFlorRed(mis, d.susPtos, true);
+        else {
+            const row = { no_quiero: [`🌐 Rival se achicó (+${d.ptsRival || 1}).`, d.ptsRival || 1, 0], tengo_flor: ['🌐 Rival tiene ¡FLOR! (+3 rival).', 0, 3], con_flor_me_achico: ['🌐 Rival se achicó con Flor (+3).', 3, 0], no_flor: ['🌐 Rival sin Flor (+3).', 3, 0], achico_contra_flor: ['🌐 Rival se achicó en Contra Flor (+3).', 3, 0] }[d.resp];
+            if (row) { await autoAlert(row[0]); aplicarPuntosHost(row[1], row[2]); desbloquearSyncLocal(); }
         }
     } else if (d.tipo === 'truco') {
         if (d.resp === 'quiero') {
-            await window.UI.alert("🌐 Rival ACEPTÓ el Truco. ¡Seguimos!");
-            setTimeout(() => { if (window.UI.modal.style.display === 'block') window.UI._hide(); }, 3000);
+            await autoAlert('🌐 Rival ACEPTÓ el Truco.');
             if (miRol === 'creador') {
-                if (game.apuestaTruco.estado === 'nada') {
-                    game.apuestaTruco.valor = 2;
-                    game.apuestaTruco.estado = 'truco';
-                } else if (game.apuestaTruco.estado === 'truco') {
-                    game.apuestaTruco.valor = 3;
-                    game.apuestaTruco.estado = 'retruco';
-                } else if (game.apuestaTruco.estado === 'retruco') {
-                    game.apuestaTruco.valor = 4;
-                    game.apuestaTruco.estado = 'vale4';
-                }
-                game.apuestaTruco.turnoCantar = 'oponente'; 
+                const nxt = { nada: [2, 'truco'], truco: [3, 'retruco'], retruco: [4, 'vale4'] }[game.apuestaTruco.estado];
+                if (d.valorAceptado && d.nivelAceptado) game.apuestaTruco = { valor: d.valorAceptado, estado: d.nivelAceptado, turnoCantar: 'oponente' };
+                else if (nxt) game.apuestaTruco = { valor: nxt[0], estado: nxt[1], turnoCantar: 'oponente' };
                 sincronizarEstadoMotor();
             }
             desbloquearSyncLocal();
         } else {
-            await window.UI.alert("🌐 Rival SE ACHICÓ en el Truco. Ronda para ti.");
-            setTimeout(() => { if (window.UI.modal.style.display === 'block') window.UI._hide(); }, 3000);
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += game.apuestaTruco.valor;
-                game.rondaTerminada = true;
-                sincronizarEstadoMotor();
-            }
-            desbloquearSyncLocal();
-            game.rondaTerminada = true; // Forzar local para UI freeze fix
-            await window.manejarFinDeRondaUI();
+            await autoAlert('🌐 Rival se achicó en el Truco.');
+            aplicarPuntosHost(d.ptsGanador || game.apuestaTruco.valor, 0, true);
+            desbloquearSyncLocal(); await window.manejarFinDeRondaUI();
         }
     }
     renderJuego();
 }
 
 async function procesarCantoFlorRed(d) {
-    const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-    const tengoFlor = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).tieneFlor;
-    
-    if (tengoFlor) {
-        const contraFlor = await window.UI.confirm(`🌐 Rival: ¡Flor!<br>Tú también tienes Flor.<br><br>¿Te le animás a gritarle CONTRA FLOR AL RESTO?`, "Choque de Flores por Red");
-        if (contraFlor) {
-            await window.UI.alert(`🗣️ Tú: ¡CONTRA FLOR AL RESTO, che!`);
-            enviarAccionFirebase('accion', { tipo: 'respuesta_flor', resp: 'contra_flor_resto', misPtos: misPtos, rivalPtos: d.pts });
-            // No resolvemos aquí, esperamos la respuesta del rival a la contra flor al resto
-        } else {
-            await window.UI.alert(`Nadie agitó. Cada uno cobra 3 pts.`);
-            enviarAccionFirebase('accion', { tipo: 'respuesta_flor', resp: 'con_flor_me_achico' });
-            if (miRol === 'creador') {
-                game.puntosPartido.jugador += 3;
-                game.puntosPartido.oponente += 3;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            }
-        }
-    } else {
-        await window.UI.alert("🌐 Rival cantó ¡Flor!<br>(No tienes flor, el rival cobra 3 pts limpitos).");
-        enviarAccionFirebase('accion', { tipo: 'respuesta_flor', resp: 'no_flor' });
-        if (miRol === 'creador') {
-            game.puntosPartido.oponente += 3;
-            game.fase = 'truco';
-            sincronizarEstadoMotor();
-        }
-    }
+    const calc = _miCalc();
+    if (calc.tieneFlor) {
+        if (await window.UI.confirm('🌐 Rival: ¡Flor! ¿CONTRA FLOR AL RESTO?', 'Choque de Flores')) {
+            await window.UI.alert('🗣️ ¡CONTRA FLOR AL RESTO!');
+            enviarAccionFirebase('accion', { tipo: 'respuesta_flor', resp: 'contra_flor_resto', misPtos: calc.puntos, rivalPtos: d.pts });
+        } else { await window.UI.alert('Ambos cobran 3 pts.'); enviarAccionFirebase('accion', { tipo: 'respuesta_flor', resp: 'con_flor_me_achico' }); aplicarPuntosHost(3, 3); }
+    } else { await window.UI.alert('🌐 Rival: ¡Flor! (+3 rival).'); enviarAccionFirebase('accion', { tipo: 'respuesta_flor', resp: 'no_flor' }); aplicarPuntosHost(0, 3); }
     renderJuego();
 }
 
 async function procesarRespuestaFlorRed(d) {
-    if (d.resp === 'no_flor') {
-        await window.UI.alert("🌐 Rival: Son buenas, paguen la Flor.<br>(+3 pts para ti).");
-        if (miRol === 'creador') {
-            game.puntosPartido.jugador += 3;
-            game.fase = 'truco';
-            sincronizarEstadoMotor();
-        } else {
-            game.fase = 'truco';
-        }
-        desbloquearSyncLocal();
-    } else if (d.resp === 'con_flor_me_achico') {
-        await window.UI.alert("🌐 Rival se achicó con su Flor. Nadie cantó contra.<br>(Ambos cobran 3 pts).");
-        if (miRol === 'creador') {
-            game.puntosPartido.jugador += 3;
-            game.puntosPartido.oponente += 3;
-            game.fase = 'truco';
-            sincronizarEstadoMotor();
-        } else {
-            game.fase = 'truco';
-        }
-        desbloquearSyncLocal();
-    } else if (d.resp === 'contra_flor_resto') {
-        const quiero = await window.UI.confirm(`🌐 Rival pica fuerte: ¡CONTRA FLOR AL RESTO! 🌸💀<br><br>¿Te le animás?`);
-        if (quiero) {
-            const premio = game.config.limitePuntos - Math.max(game.puntosPartido.jugador, game.puntosPartido.oponente);
-            const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-            enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'quiero_contra_flor', susPtos: misPtos, premio: premio });
-            resolverFlorRed(misPtos, d.misPtos, true); // d.misPtos es los puntos del rival que cantó
-        } else {
-            await window.UI.alert("Te achicaste de la Contra Flor. El rival se lleva 3 puntitos de tu Flor.");
-            enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'achico_contra_flor' });
-            if (miRol === 'creador') {
-                game.puntosPartido.oponente += 3;
-                game.fase = 'truco';
-                sincronizarEstadoMotor();
-            } else {
-                game.fase = 'truco';
-            }
-            desbloquearSyncLocal();
-        }
+    if (d.resp === 'no_flor') { await window.UI.alert('🌐 Rival sin Flor (+3).'); aplicarPuntosHost(3, 0); desbloquearSyncLocal(); }
+    else if (d.resp === 'con_flor_me_achico') { await window.UI.alert('🌐 Ambos +3 pts.'); aplicarPuntosHost(3, 3); desbloquearSyncLocal(); }
+    else if (d.resp === 'contra_flor_resto') {
+        if (await window.UI.confirm('🌐 Rival: ¡CONTRA FLOR AL RESTO! ¿Querés?')) {
+            const mis = _miCalc().puntos;
+            enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'quiero_contra_flor', susPtos: mis, premio: game.calcPuntosFalta() });
+            resolverFlorRed(mis, d.misPtos, true);
+        } else { await window.UI.alert('Te achicaste (+3 rival).'); enviarAccionFirebase('respuesta_canto', { tipo: 'envido', resp: 'achico_contra_flor' }); aplicarPuntosHost(0, 3); desbloquearSyncLocal(); }
     }
     renderJuego();
 }
 
-async function resolverFlorRed(mis, sus, alResto) {
-    let premio = 3;
-    let lider = Math.max(game.puntosPartido.jugador, game.puntosPartido.oponente);
-    if (alResto) premio = game.config.limitePuntos - lider;
-    
-    // Si yo tengo más, gano yo. Si empatamos, gana el Mano.
-    const yoGano = mis > sus || (mis === sus && game.manoDelPartido === 'jugador');
-    
-    if (miRol === 'creador') {
-        if (yoGano) game.puntosPartido.jugador += premio;
-        else game.puntosPartido.oponente += premio;
-        game.fase = 'truco';
-        sincronizarEstadoMotor();
-    } else {
-        game.fase = 'truco';
-    }
-    desbloquearSyncLocal();
-    await window.UI.alert(yoGano ? `¡Tu Flor destrozó la de él! (+${premio} pts)` : `Su Flor te partió al medio (+${premio} pts)`);
-    setTimeout(() => { if (window.UI.modal.style.display === 'block') window.UI._hide(); }, 3000);
+async function resolverFlorRed(mis, sus, resto) {
+    const p = resto ? game.calcPuntosFalta() : 3, win = mis > sus || (mis === sus && game.manoDelPartido === 'jugador');
+    aplicarPuntosHost(win ? p : 0, win ? 0 : p); desbloquearSyncLocal();
+    await autoAlert(win ? `¡Ganaste la Flor! (+${p})` : `Perdiste la Flor (+${p} rival)`); renderJuego();
+}
+
+function detenerHeartbeat() {
+    clearInterval(window.heartbeatInterval); window.heartbeatInterval = null;
+    if (window.rivalPresenceSubscription && db && codigoSalaActual) { _roomRef(`presence/${miRol === 'creador' ? 'invitado' : 'creador'}`).off('value', window.rivalPresenceSubscription); window.rivalPresenceSubscription = null; }
+    setElDisp('overlay-reconnecting', 'none');
+}
+
+function reiniciarPartidoLocal() {
+    window.ocultarBotonRepartir?.();
+    game.puntosPartido = { jugador: 0, oponente: 0 }; game.partidoFinalizado = game.partidoIniciado = false;
+    if (miRol === 'creador') { game.iniciarRonda(); sincronizarEstadoMotor(); }
     renderJuego();
 }
 
-window.enviarChatRed = function(texto) {
-    if (!texto) {
-        const inp = document.getElementById('input-chat') || document.getElementById('chat-text-input');
-        if (inp) {
-            texto = inp.value;
-            inp.value = '';
-        }
+window.finalizarSalaFirebase = function () {
+    window.ocultarBotonRepartir?.(); if (!isMulti() || !codigoSalaActual) return;
+    detenerHeartbeat();
+    if (miRol === 'creador') _roomRef()?.update({ estado: 'finalizado' });
+    const feed = $id('game-feed'); if (!feed) return;
+    const div = document.createElement('div'); div.style.cssText = 'padding:20px;display:flex;flex-direction:column;gap:10px';
+    const bR = document.createElement('button'); bR.className = 'btn-primary'; bR.style.cssText = 'background:var(--gold);color:#000'; bR.innerText = '🔄 Revancha';
+    bR.onclick = () => { window.esperandoRespuestaRevancha = true; enviarAccionFirebase('pedir_revancha'); bR.disabled = true; bR.innerText = 'Esperando...'; };
+    const bL = document.createElement('button'); bL.className = 'btn-primary'; bL.style.background = '#c0392b'; bL.innerText = '🚪 Lobby';
+    bL.onclick = () => { borrarSesionLocal(); location.reload(); };
+    div.append(bR, bL); feed.prepend(div);
+};
+
+function mostrarLobbyEspera(codigo, isPub) {
+    setElDisp('pantalla-inicio', 'none');
+    let l = $id('lobby-espera');
+    if (!l) {
+        l = document.createElement('div'); l.id = 'lobby-espera'; l.className = 'glass';
+        l.innerHTML = '<h2 id="lobby-tipo" style="margin:0">Esperando Rival</h2><div id="lobby-codigo">---</div><p style="margin:0;font-size:.9rem;color:#ccc">Compartí este código con tu amigo.</p><div class="loader"></div><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn-primary" style="background:var(--gold);color:#000;width:auto" onclick="window.copyRoomLink()">📋 Copiar</button><button class="btn-primary" style="background:#c0392b;width:auto" onclick="window.cancelarLobbyEspera()">❌ Cancelar</button></div>';
+        document.body.appendChild(l);
     }
+    l.style.display = 'flex';
+    if ($id('lobby-codigo')) $id('lobby-codigo').innerText = codigo;
+    if ($id('lobby-tipo')) $id('lobby-tipo').innerText = isPub ? 'Buscando oponente...' : 'Esperando rival...';
+}
+
+window.cancelarLobbyEspera = function () {
+    setElDisp('lobby-espera', 'none'); borrarSesionLocal(); window.ChatManager?.habilitarChat(false, null);
+    try { if (miRol === 'creador') _roomRef()?.remove(); } catch (_) {}
+    codigoSalaActual = miRol = window.codigoSalaActual = window.miRol = null; window.modoJuego = 'singleplayer';
+    setElDisp('pantalla-inicio', 'flex');
+};
+
+window.enviarChatRed = function (texto) {
+    if (!texto) { const inp = $id('chat-text-input'); if (inp) { texto = inp.value; inp.value = ''; } }
     if (!texto || typeof texto !== 'string' || !texto.trim()) return;
-    
-    // Limitar longitud y sanear
     texto = texto.trim().substring(0, 120);
-
-    // Usar el nuevo ChatManager (canal dedicado sin bloquear el motor del juego)
-    if (window.ChatManager && typeof window.ChatManager.enviarMensaje === 'function') {
-        window.ChatManager.enviarMensaje(texto, 'texto');
-        return;
-    }
-
-    // Fallback directo al nodo chat sin bloquear isAwaitingStateSync
-    if (db && codigoSalaActual) {
-        db.ref(`salas/${codigoSalaActual}/chat`).push({
-            id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            autor: game.config?.nombreJugador || 'Jugador',
-            asiento: miRol === 'invitado' ? 1 : 0,
-            rol: miRol || 'creador',
-            texto: texto,
-            tipo: 'texto',
-            timestamp: Date.now()
-        });
-    }
+    if (window.ChatManager?.enviarMensaje) { window.ChatManager.enviarMensaje(texto, 'texto'); return; }
+    _roomRef('chat')?.push({ id: `msg_${Date.now()}`, autor: game.config.nombreJugador || 'Jugador', asiento: _mySeat(), rol: miRol || 'creador', texto, tipo: 'texto', timestamp: Date.now() });
     logJugada(`💬 Tú: ${texto}`, 'propio');
 };
 
-function mostrarEstadoRival(texto) {
-    let el = document.getElementById('estado-rival');
-    if (!el) {
-        el = document.createElement('div');
-        el.id = 'estado-rival';
-        el.className = 'glass';
-        el.style.position = 'absolute';
-        el.style.top = '140px';
-        el.style.left = '50%';
-        el.style.transform = 'translateX(-50%)';
-        el.style.padding = '5px 15px';
-        el.style.borderRadius = '20px';
-        el.style.fontSize = '0.8rem';
-        el.style.color = '#aaa';
-        el.style.zIndex = '100';
-        el.style.border = '1px solid rgba(255,255,255,0.1)';
-        document.querySelector('.table').appendChild(el);
-    }
-    el.innerText = texto;
-    el.style.display = 'block';
+function mostrarEstadoRival(txt) {
+    let el = $id('estado-rival');
+    if (!el) { el = document.createElement('div'); el.id = 'estado-rival'; el.className = 'glass'; document.querySelector('.table')?.appendChild(el); }
+    el.innerText = txt; el.style.display = 'block';
 }
+function removerEstadoRival() { setElDisp('estado-rival', 'none'); }
 
-function removerEstadoRival() {
-    const el = document.getElementById('estado-rival');
-    if (el) el.style.display = 'none';
-}
-
-/**
- * Restaura la sesión si existe una activa en localStorage
- */
-window.checkExistingSession = async function() {
-    const savedCode = localStorage.getItem('truco_room_code');
-    const savedRole = localStorage.getItem('truco_role');
-    const hasHash = !!window.location.hash;
-    
-    // Si no hay hash y el usuario entró a la raíz, no secuestrarlo en salas viejas
-    if (savedCode && savedRole && db) {
-        try {
-            const roomRef = db.ref('salas/' + savedCode);
-            roomRef.once('value', (snap) => {
-                const roomData = snap.val();
-                // Solo reconectar si la sala existe, pertenece a truco, está activa y el usuario venía con hash o la partida sigue en curso
-                if (snap.exists() && roomData && (!roomData.juego || roomData.juego === 'truco') && roomData.estado !== 'finalizado' && (hasHash || roomData.estado === 'conectado')) {
-                    console.log("Reconectando a sesión previa:", savedCode);
-                    codigoSalaActual = savedCode;
-                    miRol = savedRole;
-                    window.codigoSalaActual = codigoSalaActual;
-                    window.miRol = miRol;
-                    window.modoJuego = 'multiplayer';
-
-                    if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-                        window.ChatManager.habilitarChat(true, codigoSalaActual);
-                    }
-
-                    // Reconectar listeners
-                    if (miRol === 'creador') {
-                        document.getElementById('pantalla-inicio').style.display = 'none';
-                        const ctBtn1 = document.getElementById('btn-chat-toggle');
-                        if (ctBtn1) {
-                            ctBtn1.style.display = 'inline-flex';
-                            ctBtn1.classList.remove('hidden');
-                        }
-                        document.getElementById('btn-abandonar').style.display = 'block';
-                        
-                        roomRef.child('estado').on('value', (s) => {
-                            if (s.val() === 'conectado') {
-                                roomRef.onDisconnect().cancel();
-                                roomRef.child('estado').onDisconnect().set('jugador_desconectado');
-                                quitarLobbyEspera();
-                            }
-                        });
-                        roomRef.child('acciones_in').on('child_added', procesarAccionRed);
-                        attachTypingListener(codigoSalaActual, 'invitado');
-                        iniciarHeartbeat(codigoSalaActual, 'creador', 'invitado');
-                        renderJuego();
-                    } else {
-                        document.getElementById('pantalla-inicio').style.display = 'none';
-                        const ctBtn2 = document.getElementById('btn-chat-toggle');
-                        if (ctBtn2) {
-                            ctBtn2.style.display = 'inline-flex';
-                            ctBtn2.classList.remove('hidden');
-                        }
-                        document.getElementById('btn-abandonar').style.display = 'block';
-                        
-                        roomRef.child('estado_maestro').on('value', (s) => {
-                            const data = s.val();
-                            if (data) asignarEstadoDesdeRed(data);
-                        });
-                        roomRef.child('acciones_host').on('child_added', procesarAccionRed);
-                        attachTypingListener(codigoSalaActual, 'creador');
-                        iniciarHeartbeat(codigoSalaActual, 'invitado', 'creador');
-                    }
-                } else {
-                    borrarSesionLocal();
-                    const inicioEl = document.getElementById('pantalla-inicio');
-                    if (inicioEl) inicioEl.style.display = 'flex';
+window.checkExistingSession = async function () {
+    const code = localStorage.getItem('truco_room_code'), role = localStorage.getItem('truco_role');
+    if (!code || !role || !db) { borrarSesionLocal(); return; }
+    try {
+        const ref = db.ref('salas/' + code);
+        ref.once('value', snap => {
+            const rd = snap.val();
+            if (snap.exists() && rd && (!rd.juego || rd.juego === 'truco') && rd.estado !== 'finalizado' && (window.location.hash || rd.estado === 'conectado')) {
+                codigoSalaActual = window.codigoSalaActual = code; miRol = window.miRol = role; window.modoJuego = 'multiplayer';
+                entrarASalaUI(code);
+                if (role === 'creador') {
+                    ref.child('estado').on('value', s => { if (s.val() === 'conectado') { ref.onDisconnect().cancel(); ref.child('estado').onDisconnect().set('jugador_desconectado'); setElDisp('lobby-espera', 'none'); } });
+                    renderJuego();
                 }
-            });
-        } catch(e) {
-            borrarSesionLocal();
-        }
-    } else {
-        borrarSesionLocal();
-    }
+                enlazarCanalSala(ref, role, code, false);
+            } else { borrarSesionLocal(); setElDisp('pantalla-inicio', 'flex'); }
+        });
+    } catch (_) { borrarSesionLocal(); }
 };
 
-window.copyRoomLink = function() {
-    const url = new URL(window.location.href);
-    url.hash = codigoSalaActual;
-    navigator.clipboard.writeText(url.toString()).then(() => {
-        logJugada("📋 ¡Enlace copiado al portapapeles!", "sistema");
-    });
-};
-
+window.copyRoomLink = () => { const u = new URL(window.location.href); u.hash = codigoSalaActual; navigator.clipboard.writeText(u.toString()).then(() => logJugada('📋 ¡Enlace copiado!', 'sistema')); };
 document.addEventListener('DOMContentLoaded', () => {
     window.checkExistingSession();
-    
-    // Auto-unirse si hay hash en la URL
-    const rawHash = window.location.hash.substring(1).trim().toUpperCase();
-    if (rawHash && /^[A-Z0-9]{1,12}$/.test(rawHash) && !localStorage.getItem('truco_room_code')) {
-        const inputSala = document.getElementById('input-sala');
-        if (inputSala) inputSala.value = rawHash;
-        setTimeout(() => {
-            unirseSalaFirebase(rawHash);
-        }, 500);
-    }
-
-    // Listener de Escritura (Typing) legacy
-    const chatInput = document.getElementById('input-chat');
-    if (chatInput) {
-        let typingTimeout = null;
-        chatInput.addEventListener('input', () => {
-            if (window.modoJuego === 'multiplayer' && codigoSalaActual && db) {
-                db.ref(`salas/${codigoSalaActual}/typing_${miRol}`).set(true);
-                
-                clearTimeout(typingTimeout);
-                typingTimeout = setTimeout(() => {
-                    db.ref(`salas/${codigoSalaActual}/typing_${miRol}`).set(false);
-                }, 2000);
-            }
-        });
-        chatInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
-                window.enviarChatRed();
-                if (db && codigoSalaActual) {
-                    db.ref(`salas/${codigoSalaActual}/typing_${miRol}`).set(false);
-                }
-            }
-        });
-    }
+    const h = window.location.hash.substring(1).trim().toUpperCase();
+    if (GameStateManager.validarCodigoSala(h) && !localStorage.getItem('truco_room_code')) { if ($id('input-sala')) $id('input-sala').value = h; setTimeout(() => unirseSalaFirebase(h), 500); }
 });
 
-// Listener para el typing del rival
-function attachTypingListener(roomCode, rivalRole) {
-    if (!db || !roomCode) return;
-    db.ref(`salas/${roomCode}/typing_${rivalRole}`).on('value', (snap) => {
-        const isTyping = snap.val();
-        const indicator = document.getElementById('typing-indicator');
-        if (indicator) {
-            indicator.style.display = isTyping ? 'block' : 'none';
+function iniciarHeartbeat(code, myR, rivR) {
+    detenerHeartbeat(); window.modalAbandonoMostrado = false; setElDisp('ping-container', 'flex');
+    const pRef = db.ref(`salas/${code}/presence/${myR}`), rRef = db.ref(`salas/${code}/presence/${rivR}`);
+    window.heartbeatInterval = setInterval(() => pRef.set(firebase.database.ServerValue.TIMESTAMP), 2000);
+    window.rivalPresenceSubscription = rRef.on('value', s => {
+        const last = s.val(); if (!last) return;
+        const diff = (Date.now() + serverTimeOffset) - last, ov = $id('overlay-reconnecting');
+        if (ov) { ov.style.display = diff > 8000 ? 'flex' : 'none'; if (diff > 8000) ov.style.zIndex = '300000'; else window.modalAbandonoMostrado = false; }
+        if (diff > 45000 && !window.modalAbandonoMostrado && isMulti()) {
+            window.modalAbandonoMostrado = true;
+            window.UI.confirm('Rival sin responder >45s. ¿Reclamar victoria?', '⚠️ Abandono').then(ok => { if (ok) enviarAccionFirebase('ganar_por_abandono'); });
         }
+        if ($id('ping-text')) $id('ping-text').innerText = `${Math.max(0, diff)}ms`;
+        if ($id('ping-dot')) $id('ping-dot').style.background = diff < 500 ? '#2ecc71' : diff < 2000 ? '#f1c40f' : '#e74c3c';
     });
 }
 
-window.heartbeatInterval = null;
-window.rivalPresenceSubscription = null;
-window.modalAbandonoMostrado = false;
-
-function iniciarHeartbeat(roomCode, myRole, rivalRole) {
-    const presenceRef = db.ref(`salas/${roomCode}/presence/${myRole}`);
-    const rivalPresenceRef = db.ref(`salas/${roomCode}/presence/${rivalRole}`);
-    
-    // Limpiar previo
-    detenerHeartbeat();
-    window.modalAbandonoMostrado = false;
-
-    document.getElementById('ping-container').style.display = 'flex';
-    
-    window.heartbeatInterval = setInterval(() => {
-        presenceRef.set(firebase.database.ServerValue.TIMESTAMP);
-    }, 2000); // 2 segundos para detección rápida
-    
-    window.rivalPresenceSubscription = rivalPresenceRef.on('value', (snap) => {
-        const lastSeen = snap.val();
-        if (!lastSeen) return;
-        
-        // Uso de ServerValue.TIMESTAMP implica que necesitamos calcular la diferencia
-        // Pero Firebase nos da el timestamp del servidor. Para evitar clock skew:
-        db.ref(".info/serverTimeOffset").once("value", (offsetSnap) => {
-            const offset = offsetSnap.val() || 0;
-            const now = Date.now() + offset;
-            const diff = now - lastSeen;
-            
-            const reconnectingOverlay = document.getElementById('overlay-reconnecting');
-            if (reconnectingOverlay) {
-                if (diff > 8000) {
-                    reconnectingOverlay.style.display = 'flex';
-                    reconnectingOverlay.style.zIndex = '300000'; // Asegurar que esté por encima de todo
-                } else {
-                    reconnectingOverlay.style.display = 'none';
-                    window.modalAbandonoMostrado = false; // Resetear si vuelve
-                }
-            }
-
-            // Lógica de Abandono con Confirmación
-            if (diff > 45000 && !window.modalAbandonoMostrado && window.modoJuego === 'multiplayer') {
-                window.modalAbandonoMostrado = true;
-                window.UI.confirm(
-                    "El rival lleva más de 45 segundos sin responder. ¿Deseas dar el partido por ganado por abandono o esperar un poco más?",
-                    "⚠️ Posible Abandono"
-                ).then(quiereGanar => {
-                    if (quiereGanar) {
-                        logJugada("🏆 Reclamando victoria por abandono...", "sistema");
-                        enviarAccionFirebase('ganar_por_abandono');
-                        // El host procesará esto y cerrará la sala
-                    }
-                });
-            }
-
-            const dot = document.getElementById('ping-dot');
-            const text = document.getElementById('ping-text');
-            if (text) text.innerText = `${Math.max(0, diff)}ms`;
-            if (dot) {
-                if (diff < 500) dot.style.background = '#2ecc71';
-                else if (diff < 2000) dot.style.background = '#f1c40f';
-                else dot.style.background = '#e74c3c';
-            }
-        });
-    });
-}
-
-/**
- * Muestra/oculta el cajón de chat moderno (o el panel clásico de respaldo).
- */
-window.toggleChatPanel = function() {
-    if (window.ChatManager && typeof window.ChatManager.toggleDrawer === 'function') {
-        window.ChatManager.toggleDrawer();
-        return;
-    }
-    const panel = document.getElementById('chat-container');
-    const badge = document.getElementById('chat-badge');
-    if (!panel) return;
-    const isOpen = panel.style.display !== 'none' && panel.style.display !== '';
-    panel.style.display = isOpen ? 'none' : 'block';
-    if (!isOpen) {
-        if (badge) badge.style.display = 'none';
-        clearTimeout(window._autoChatClose);
-        const inp = document.getElementById('input-chat');
-        if (inp) setTimeout(() => inp.focus(), 50);
-    }
-};
-
-/**
- * Limpia sesión local, detiene heartbeat y recarga la página de forma segura.
- * Evita que checkExistingSession() reactive la sala al recargar.
- */
-window.salirAlMenu = function() {
-    // 1. Borrar sesión guardada en localStorage para que no se restaure al recargar
+window.toggleChatPanel = () => window.ChatManager?.toggleDrawer?.();
+window.salirAlMenu = function () {
     borrarSesionLocal();
-    // 2. Desconectar chat y llamada de voz si estaban activos
-    try {
-        if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-            window.ChatManager.habilitarChat(false, null);
-        }
-    } catch(e) {}
-    // 3. Detener heartbeat y desconectar listeners de Firebase
-    try { detenerHeartbeat(); } catch(e) {}
-    // 4. Cancelar cualquier onDisconnect pendiente para no corromper la sala
-    try {
-        if (codigoSalaActual && db) {
-            db.ref('salas/' + codigoSalaActual + '/estado').onDisconnect().cancel();
-        }
-    } catch(e) {}
-    // 5. Apagar el overlay de reconexión antes de recargar (UX)
-    const reconnOverlay = document.getElementById('overlay-reconnecting');
-    if (reconnOverlay) reconnOverlay.style.display = 'none';
-    // 6. Recargar
-    location.reload();
+    try { window.ChatManager?.habilitarChat(false, null); detenerHeartbeat(); _roomRef('estado')?.onDisconnect().cancel(); } catch (_) {}
+    setElDisp('overlay-reconnecting', 'none'); location.reload();
 };
 
-// =========================================================================
-// API UNIFICADA FIREBASE MANAGER PARA CHAT EN VIVO, TYPING Y VOZ WEBRTC
-// =========================================================================
+const _onVal = (sub, cb, def) => { const r = _roomRef(sub); if (!r) return; r.off('value'); r.on('value', s => { const v = s.val(); if (v !== null || def !== undefined) cb?.(v ?? def); }); };
+const _onAdd = (sub, cb, lim) => { const r = _roomRef(sub); if (!r) return; r.off('child_added'); (lim ? r.limitToLast(lim) : r).on('child_added', s => { if (s.val()) cb?.(s.val()); }); };
+const _setDisc = (sub, val) => { const r = _roomRef(sub); if (r) { r.onDisconnect().remove(); r.set(val); } };
 window.FirebaseManager = {
-    isAvailable: () => Boolean(db),
-    getCodigoSala: () => codigoSalaActual,
-    getMiRol: () => miRol,
-    getMiSeat: () => (miRol === 'invitado' ? 1 : 0),
-
-    enviarMensajeChat: function(mensajeObj) {
-        if (!db || !codigoSalaActual) return;
-        const chatRef = db.ref(`salas/${codigoSalaActual}/chat`);
-        chatRef.push(mensajeObj);
+    isAvailable: () => Boolean(db), getCodigoSala: () => codigoSalaActual, getMiRol: () => miRol, getMiSeat: _mySeat,
+    enviarMensajeChat: (m) => _roomRef('chat')?.push(m),
+    escucharChat: (cb) => _onAdd('chat', cb, 25),
+    enviarEstadoTyping: (isT, autor) => {
+        if (!miRol) return;
+        const k = `typing/seat_${_mySeat()}`;
+        if (isT) _setDisc(k, { typing: true, autor: autor || 'Jugador', rol: miRol, timestamp: Date.now() }); else _roomRef(k)?.remove();
+        _roomRef(`typing_${miRol}`)?.set(Boolean(isT));
     },
-
-    escucharChat: function(callback) {
-        if (!db || !codigoSalaActual) return;
-        const chatRef = db.ref(`salas/${codigoSalaActual}/chat`);
-        chatRef.off('child_added');
-        chatRef.limitToLast(25).on('child_added', (snapshot) => {
-            const val = snapshot.val();
-            if (val && typeof callback === 'function') {
-                callback(val);
-            }
-        });
-    },
-
-    enviarEstadoTyping: function(isTyping, nombreAutor) {
-        if (!db || !codigoSalaActual || !miRol) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        const typingRef = db.ref(`salas/${codigoSalaActual}/typing/seat_${mySeat}`);
-        if (isTyping) {
-            typingRef.onDisconnect().remove();
-            typingRef.set({
-                typing: true,
-                autor: nombreAutor || 'Jugador',
-                rol: miRol,
-                timestamp: Date.now()
-            });
-        } else {
-            typingRef.remove();
-        }
-        // Mantener compatibilidad con indicador legacy
-        db.ref(`salas/${codigoSalaActual}/typing_${miRol}`).set(Boolean(isTyping));
-    },
-
-    escucharTyping: function(callback) {
-        if (!db || !codigoSalaActual) return;
-        const rivalSeat = miRol === 'invitado' ? 0 : 1;
-        const typingRef = db.ref(`salas/${codigoSalaActual}/typing/seat_${rivalSeat}`);
-        typingRef.off('value');
-        typingRef.on('value', (snap) => {
-            if (typeof callback === 'function') {
-                callback(snap.val() || { typing: false });
-            }
-        });
-    },
-
-    registrarParticipanteVoz: function(nombre, muted = false) {
-        if (!db || !codigoSalaActual) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/participantes/seat_${mySeat}`);
-        ref.onDisconnect().remove();
-        ref.set({
-            nombre: nombre,
-            asiento: mySeat,
-            muted: Boolean(muted),
-            speaking: false,
-            timestamp: Date.now()
-        });
-    },
-
-    actualizarEstadoHablandoVoz: function(speaking) {
-        if (!db || !codigoSalaActual) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        db.ref(`salas/${codigoSalaActual}/voz/participantes/seat_${mySeat}/speaking`).set(Boolean(speaking));
-    },
-
-    removerParticipanteVoz: function() {
-        if (!db || !codigoSalaActual) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        db.ref(`salas/${codigoSalaActual}/voz/participantes/seat_${mySeat}`).remove();
-    },
-
-    escucharParticipantesVoz: function(callback) {
-        if (!db || !codigoSalaActual) return;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/participantes`);
-        ref.off('value');
-        ref.on('value', (snap) => {
-            if (typeof callback === 'function') {
-                callback(snap.val() || {});
-            }
-        });
-    },
-
-    enviarOfertaVoz: function(offer) {
-        if (!db || !codigoSalaActual) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/offer`);
-        ref.onDisconnect().remove();
-        ref.set({
-            from: mySeat,
-            type: offer.type,
-            sdp: offer.sdp,
-            timestamp: Date.now()
-        });
-    },
-
-    escucharOfertaVoz: function(callback) {
-        if (!db || !codigoSalaActual) return;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/offer`);
-        ref.off('value');
-        ref.on('value', (snap) => {
-            const val = snap.val();
-            if (val && typeof callback === 'function') {
-                callback(val);
-            }
-        });
-    },
-
-    enviarRespuestaVoz: function(answer) {
-        if (!db || !codigoSalaActual) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/answer`);
-        ref.onDisconnect().remove();
-        ref.set({
-            from: mySeat,
-            type: answer.type,
-            sdp: answer.sdp,
-            timestamp: Date.now()
-        });
-    },
-
-    escucharRespuestaVoz: function(callback) {
-        if (!db || !codigoSalaActual) return;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/answer`);
-        ref.off('value');
-        ref.on('value', (snap) => {
-            const val = snap.val();
-            if (val && typeof callback === 'function') {
-                callback(val);
-            }
-        });
-    },
-
-    enviarCandidatoIceVoz: function(candidate) {
-        if (!db || !codigoSalaActual || !candidate) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/candidates/seat_${mySeat}`);
-        ref.onDisconnect().remove();
-        ref.push(candidate.toJSON ? candidate.toJSON() : candidate);
-    },
-
-    escucharCandidatosIceVoz: function(callback) {
-        if (!db || !codigoSalaActual) return;
-        const rivalSeat = miRol === 'invitado' ? 0 : 1;
-        const ref = db.ref(`salas/${codigoSalaActual}/voz/candidates/seat_${rivalSeat}`);
-        ref.off('child_added');
-        ref.on('child_added', (snap) => {
-            const val = snap.val();
-            if (val && typeof callback === 'function') {
-                callback(val);
-            }
-        });
-    },
-
-    limpiarSenalesVoz: function() {
-        if (!db || !codigoSalaActual) return;
-        const mySeat = miRol === 'invitado' ? 1 : 0;
-        db.ref(`salas/${codigoSalaActual}/voz/candidates/seat_${mySeat}`).remove();
-        if (mySeat === 0) {
-            db.ref(`salas/${codigoSalaActual}/voz/offer`).remove();
-            db.ref(`salas/${codigoSalaActual}/voz/answer`).remove();
-        }
-    }
+    escucharTyping: (cb) => _onVal(`typing/seat_${1 - _mySeat()}`, cb, { typing: false }),
+    registrarParticipanteVoz: (nombre, muted = false) => _setDisc(`voz/participantes/seat_${_mySeat()}`, { nombre, asiento: _mySeat(), muted: !!muted, speaking: false, timestamp: Date.now() }),
+    actualizarEstadoHablandoVoz: (sp) => _roomRef(`voz/participantes/seat_${_mySeat()}/speaking`)?.set(Boolean(sp)),
+    removerParticipanteVoz: () => _roomRef(`voz/participantes/seat_${_mySeat()}`)?.remove(),
+    escucharParticipantesVoz: (cb) => _onVal('voz/participantes', cb, {}),
+    enviarOfertaVoz: (o) => _setDisc('voz/offer', { from: _mySeat(), type: o.type, sdp: o.sdp, timestamp: Date.now() }),
+    escucharOfertaVoz: (cb) => _onVal('voz/offer', cb),
+    enviarRespuestaVoz: (a) => _setDisc('voz/answer', { from: _mySeat(), type: a.type, sdp: a.sdp, timestamp: Date.now() }),
+    escucharRespuestaVoz: (cb) => _onVal('voz/answer', cb),
+    enviarCandidatoIceVoz: (c) => { const r = _roomRef(`voz/candidates/seat_${_mySeat()}`); if (r && c) { r.onDisconnect().remove(); r.push(c.toJSON ? c.toJSON() : c); } },
+    escucharCandidatosIceVoz: (cb) => _onAdd(`voz/candidates/seat_${1 - _mySeat()}`, cb),
+    limpiarSenalesVoz: () => { const s = _mySeat(); _roomRef(`voz/candidates/seat_${s}`)?.remove(); if (s === 0) { _roomRef('voz/offer')?.remove(); _roomRef('voz/answer')?.remove(); } }
 };
-
-

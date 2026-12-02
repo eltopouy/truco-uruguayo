@@ -1,12 +1,15 @@
 {
   "name": "truco-uruguayo",
-  "version": "2.8.9",
+  "version": "2.9.0",
   "description": "Simulador de Truco Uruguayo Premium con Inteligencia Artificial y Multijugador en Tiempo Real",
   "main": "js/app.js",
   "scripts": {
-    "test": "node test/truco.test.js && node test/e2e.test.js",
+    "test": "node test/truco.test.js && node test/e2e.test.js && node test/properties.test.js && node test/invariants.test.js && node test/check_inconsistencies.js",
+    "test:properties": "node test/properties.test.js",
+    "test:invariants": "node test/invariants.test.js",
     "test:browser": "node test/browser.test.js",
-    "test:all": "node test/truco.test.js && node test/e2e.test.js && node test/browser.test.js"
+    "bench": "node test/bench.js",
+    "test:all": "node test/truco.test.js && node test/e2e.test.js && node test/properties.test.js && node test/invariants.test.js && node test/check_inconsistencies.js && node test/browser.test.js"
   },
   "keywords": [
     "truco",

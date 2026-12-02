@@ -1,2361 +1,326 @@
 :root {
-    --bg-color: #0b1f14;
-    --table-color: radial-gradient(circle at center, #1a4d33 0%, #06140c 100%);
-    --card-width: 106px;
-    --card-height: 164px;
-    --gold: #f1c40f;
-    --felt-texture: url("https://www.transparenttextures.com/patterns/felt.png");
+    --bg: #0b1f14; --gold: #f1c40f; --w1: rgba(255,255,255,.1); --w2: rgba(255,255,255,.2);
+    --g4: rgba(241,196,15,.4); --sh: 0 8px 24px rgba(0,0,0,.65);
+    --card-width: 106px; --card-height: 164px; --spring: cubic-bezier(.175,.885,.32,1.275);
 }
 
-body, html {
-    margin: 0;
-    padding: 0;
-    height: 100vh;
-    font-family: 'Outfit', sans-serif;
-    background: var(--bg-color);
-    color: white;
-    overflow: hidden;
-}
+body, html { margin: 0; padding: 0; height: 100vh; font-family: 'Outfit', sans-serif; background: var(--bg); color: #fff; overflow: hidden; }
+.table { width: 100vw; height: 100vh; background: radial-gradient(circle,#1a4d33 0%,#06140c 100%); background-image: url("https://www.transparenttextures.com/patterns/felt.png"); display: flex; flex-direction: column; justify-content: space-between; align-items: center; position: relative; box-shadow: inset 0 0 150px rgba(0,0,0,.9); }
 
-.table {
-    width: 100vw;
-    height: 100vh;
-    background: var(--table-color);
-    background-image: var(--felt-texture);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    align-items: center;
-    position: relative;
-    box-shadow: inset 0 0 150px rgba(0,0,0,0.9);
-    cursor: default;
+/* Inicio y Modales */
+.start-screen, .modal-overlay, #overlay-reconnecting { position: fixed; inset: 0; }
+.start-screen { background: var(--bg); z-index: 15000; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.start-title { color: var(--gold); font-size: 3.5rem; margin-bottom: 20px; text-shadow: 0 5px 15px rgba(0,0,0,.5); }
+.start-sub { color: #ccc; margin-bottom: 40px; font-size: 1.2rem; }
+.opciones-inicio { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; max-width: 900px; }
+.start-card { text-align: center; cursor: pointer; transition: transform .2s; min-width: 220px; flex: 1;
+    &:hover { transform: scale(1.05); }
+    & h2 { font-size: 1.8rem; margin-bottom: 10px; }
+    & p { font-size: .9rem; }
 }
+.start-seo { max-width: 720px; margin: 24px auto 0; text-align: center; padding: 0 20px; font-size: .78rem; color: rgba(255,255,255,.28); line-height: 1.5; & strong { color: rgba(255,255,255,.4); } }
+.dev-footer { position: absolute; bottom: 16px; text-align: center; width: 100%; color: rgba(255,255,255,.35); font-size: .8rem; z-index: 1; & p { margin: 0; } & a { color: inherit; } }
 
-.play-area {
-    position: absolute;
-    top: 47%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 4000;
-    width: auto !important;
-    gap: 26px !important;
-    pointer-events: none;
+.modal-overlay { display: none; background: rgba(0,0,0,.8); backdrop-filter: blur(8px); }
+.modal-dialog { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); min-width: 320px; max-width: 90vw; max-height: 85vh; overflow-y: auto; }
+.modal-heading { text-align: center; color: var(--gold); border-bottom: 1px solid var(--w2); padding-bottom: 15px; margin-bottom: 15px; }
+.modal-close-x { cursor: pointer; font-size: 1.8rem; line-height: 1; color: #aaa; &:hover { color: #fff; } }
+.divider-label { margin: 20px 0; border-top: 1px solid var(--w1); position: relative; & span { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: #132b1f; padding: 0 10px; font-size: .85rem; color: #aaa; } }
+.cfg-label { color: #aaa; font-size: .8rem; display: block; }
+.cfg-input { width: 100%; padding: 8px; margin-bottom: 15px; border-radius: 5px; border: none; background: var(--w1); color: #fff; font-family: inherit; box-sizing: border-box; & option { color: #000; } }
+.cfg-check { display: flex; align-items: center; gap: 10px; font-size: .9rem; margin-bottom: 15px; cursor: pointer; }
+.public-room-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: 10px; cursor: pointer; min-width: unset; &:hover { border-color: var(--gold); } }
+.room-code-inp { padding: 12px; border-radius: 8px; border: none; outline: none; text-align: center; font: 700 1.1rem inherit; width: 100%; box-sizing: border-box; background: rgba(255,255,255,.9); color: #111; }
+.modal-list { list-style: none; padding: 0; line-height: 2; font-size: 1.05rem; color: #eee; margin: 0; & strong { color: var(--gold); } }
+.modal-sec-title { font-weight: 700; border-bottom: 1px solid var(--w1); padding-bottom: 5px; }
+
+.modal-ctx-box { display: flex; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.45); border: 1px solid var(--g4); border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; text-align: left; }
+.modal-ctx-card { width: 40px; height: 62px; border-radius: 4px; background-size: 100% 100%; flex-shrink: 0; }
+.modal-ctx-info { display: flex; flex-direction: column; gap: 3px; font-size: .82rem; color: #eee; }
+.modal-ctx-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.modal-ctx-lbl { color: #aaa; font-weight: 600; }
+.modal-ctx-pts { color: var(--gold); font-weight: 800; font-size: .92rem; }
+.modal-ctx-tipo { color: #ccc; font-size: .74rem; }
+.modal-flor-badge { background: rgba(46,204,113,.2); border: 1px solid #2ecc71; color: #2ecc71; border-radius: 6px; padding: 1px 6px; font-size: .72rem; font-weight: 800; }
+.modal-headline { font-size: 1.05rem; margin-bottom: 10px; line-height: 1.4; }
+.btn-info-extra { background: none; border: 1px solid var(--w2); color: #ccc; border-radius: 8px; padding: 4px 10px; font-size: .76rem; cursor: pointer; margin-bottom: 8px; }
+.info-text-extra { display: none; font-size: .84rem; color: #ddd; background: rgba(0,0,0,.35); padding: 8px 10px; border-radius: 8px; margin-bottom: 12px; }
+
+/* Mesa, Mate y Cartas */
+.play-area, .play-area-4p { position: absolute; top: 47%; left: 50%; transform: translate(-50%,-50%); z-index: 4000; display: flex; justify-content: center; align-items: center; pointer-events: none; }
+.play-area { width: auto !important; gap: 26px !important; & .card { width: 84px; height: 130px; box-shadow: var(--sh); } }
+#mesa-oponente { transform: translateY(-14px) scale(.95) rotate(-3deg) !important; }
+#mesa-jugador { transform: translateY(14px) rotate(2deg) !important; }
+.mate-container { position: absolute; bottom: 20px; right: 250px; font-size: 3rem; animation: float-mate 4s ease-in-out infinite; z-index: 5; pointer-events: none; }
+.mate-smoke { position: absolute; top: -20px; left: 20px; font-size: 1.5rem; opacity: 0; animation: smoke 3s linear infinite; }
+@keyframes float-mate { 0%,100% { transform: rotate(5deg); } 50% { transform: translateY(-15px) rotate(-5deg); } }
+@keyframes smoke { 0% { opacity: .5; } 100% { transform: translateY(-50px) scale(1.5); opacity: 0; } }
+
+.card { width: var(--card-width); height: var(--card-height); background: #fff; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,.5); position: relative; user-select: none; transition: transform .3s var(--spring),box-shadow .3s; display: flex; justify-content: center; align-items: center; color: #111; border: 1px solid #ddd; overflow: hidden;
+    &.animate-deal { animation: dealing .65s cubic-bezier(.19,1,.22,1) forwards; }
+    &.appearing { animation: cardAppear .3s ease-out forwards; }
 }
+@keyframes dealing { from { opacity: 0; transform: translate(20vw,-20vh) rotate(180deg) scale(.3); } to { opacity: 1; transform: var(--fan-transform,none); } }
+@keyframes cardAppear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes shake { 0%,100% { transform: translate(1px,1px); } 25% { transform: translate(-3px,0) rotate(1deg); } 50% { transform: translate(2px,-1px) rotate(-1deg); } }
+.shake { animation: shake .5s .8; }
 
-/* Perspectiva en la mesa: las cartas jugadas en el centro se ven un poco más pequeñas que las de la mano del jugador */
-.play-area .card {
-    width: 84px;
-    height: 130px;
-    box-shadow: 0 8px 22px rgba(0,0,0,0.65);
+.pixel-card { background-color: transparent !important; border: none !important; image-rendering: pixelated; box-shadow: 0 4px 15px rgba(0,0,0,.5); border-radius: 4px; overflow: visible; }
+.pixel-card.card-facedown, .card-deck { background: url('../assets/cards_tatu/carta_reverso.png') center/100% 100% transparent !important; border: none !important; }
+.card-deck { z-index: 5; position: relative; box-shadow: 1px 1px 0 #fff,2px 2px 0 #7f8c8d,3px 3px 0 #fff,4px 4px 0 #7f8c8d,5px 5px 0 #fff,6px 6px 0 #7f8c8d,7px 7px 0 #fff,8px 8px 0 #7f8c8d,12px 12px 20px rgba(0,0,0,.7) !important; }
+.pieza-label-pixel { position: absolute; bottom: -18px; left: 50%; transform: translateX(-50%); background: var(--gold); color: #000; font-size: .65rem; font-weight: 900; padding: 2px 8px; border-radius: 4px; white-space: nowrap; z-index: 10; }
+.pieza-glowing { border-color: var(--gold) !important; box-shadow: 0 0 20px rgba(241,196,15,.8) !important; }
+
+/* Mazo y Muestra */
+.deck-area { display: flex; align-items: center; transition: all .5s var(--spring); z-index: 2500; position: absolute; pointer-events: none; & .card { width: 88px !important; height: 136px !important; } }
+.deck-seat-0, .deck-mi-derecha { bottom: 27%; right: 17%; }
+.deck-seat-1 { top: 28%; right: 17%; }
+.deck-seat-2, .deck-su-derecha { top: 26%; left: 17%; }
+.deck-seat-3 { bottom: 28%; left: 17%; }
+.deck-4p {
+    &.deck-seat-0 { top: auto !important; bottom: 35% !important; right: 20% !important; left: auto !important; }
+    &.deck-seat-1 { top: 15% !important; bottom: auto !important; right: 18% !important; left: auto !important; }
+    &.deck-seat-2 { top: 15% !important; bottom: auto !important; left: 18% !important; right: auto !important; }
+    &.deck-seat-3 { top: auto !important; bottom: 35% !important; left: 20% !important; right: auto !important; }
 }
+.card-muestra { z-index: 1; position: absolute; top: -34px; box-shadow: 0 5px 15px rgba(0,0,0,.85); }
+.deck-seat-0 .card-muestra, .deck-seat-1 .card-muestra, .deck-mi-derecha .card-muestra { left: -44px; --fan-transform: rotate(-22deg); transform: rotate(-22deg); }
+.deck-seat-2 .card-muestra, .deck-seat-3 .card-muestra, .deck-su-derecha .card-muestra { left: 44px; --fan-transform: rotate(22deg); transform: rotate(22deg); }
 
-#mesa-oponente {
-    transform: translateY(-14px) scale(0.95) rotate(-3deg) !important;
-}
-
-#mesa-jugador {
-    transform: translateY(14px) rotate(2deg) !important;
-}
-
-/* Mate Flotante */
-.mate-container {
-    position: absolute;
-    bottom: 20px;
-    right: 250px;
-    font-size: 3rem;
-    filter: drop-shadow(0 10px 10px rgba(0,0,0,0.5));
-    animation: float-mate 4s ease-in-out infinite;
-    z-index: 5;
-    pointer-events: none;
-}
-
-@keyframes float-mate {
-    0%, 100% { transform: translateY(0) rotate(5deg); }
-    50% { transform: translateY(-15px) rotate(-5deg); }
-}
-
-.mate-smoke {
-    position: absolute;
-    top: -20px;
-    left: 20px;
-    font-size: 1.5rem;
-    opacity: 0;
-    animation: smoke 3s linear infinite;
-}
-
-@keyframes smoke {
-    0% { transform: translateY(0) scale(1); opacity: 0.5; }
-    100% { transform: translateY(-50px) scale(1.5); opacity: 0; }
-}
-
-.card {
-    width: var(--card-width);
-    height: var(--card-height);
-    background: #fff;
-    border-radius: 10px;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.5);
-    position: relative;
-    user-select: none;
-    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.3s ease;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    color: #111;
-    border: 1px solid #ddd;
-    overflow: hidden;
-}
-
-/* Animación de entrada al repartir (conserva el ángulo de abanico al finalizar) */
-@keyframes dealing {
-    from {
-        opacity: 0;
-        transform: translate(calc(100vw * 0.2), calc(-100vh * 0.2)) rotate(180deg) scale(0.3);
+/* Manos y Abanicos */
+.opponent-hand, .partner-hand, .player-hand { display: flex; gap: 0; justify-content: center; position: absolute; left: 50%; transform: translateX(-50%); }
+.opponent-hand, .partner-hand { gap: 0 !important; z-index: 1000;
+    & .card { width: 74px; height: 115px; margin: 0 -14px !important; transform-origin: 50% -10% !important; box-shadow: 0 5px 14px rgba(0,0,0,.65);
+        &.fan-3-0 { --fan-transform: rotate(12deg) translateY(-1px); transform: var(--fan-transform); z-index: 10; }
+        &.fan-3-1 { --fan-transform: translateY(4px); transform: var(--fan-transform); z-index: 20; }
+        &.fan-3-2 { --fan-transform: rotate(-12deg) translateY(-1px); transform: var(--fan-transform); z-index: 10; }
+        &.fan-2-0 { --fan-transform: rotate(7deg) translateY(2px); transform: var(--fan-transform); z-index: 10; }
+        &.fan-2-1 { --fan-transform: rotate(-7deg) translateY(2px); transform: var(--fan-transform); z-index: 20; }
+        &.fan-1-0 { z-index: 10; }
     }
-    to {
-        opacity: 1;
-        transform: var(--fan-transform, translate(0, 0) rotate(0deg) scale(1));
+}
+.opponent-hand { padding: 8px 20px; top: 32px; }
+.partner-hand { top: 38px; }
+.player-hand { padding: 10px 24px 20px; bottom: 22px; z-index: 5000; user-select: none;
+    & .card { cursor: grab; margin: 0 -10px; transform-origin: 50% 125%; touch-action: none; transition: transform .22s cubic-bezier(.2,.9,.3,1),box-shadow .2s;
+        &:active { cursor: grabbing; }
+        &.fan-3-0 { --fan-transform: rotate(-8deg) translateY(6px); transform: var(--fan-transform); z-index: 10; }
+        &.fan-3-1 { --fan-transform: translateY(-2px); transform: var(--fan-transform); z-index: 20; }
+        &.fan-3-2 { --fan-transform: rotate(8deg) translateY(6px); transform: var(--fan-transform); z-index: 30; }
+        &.fan-2-0 { --fan-transform: rotate(-5deg) translateY(3px); transform: var(--fan-transform); z-index: 10; }
+        &.fan-2-1 { --fan-transform: rotate(5deg) translateY(3px); transform: var(--fan-transform); z-index: 20; }
+        &.fan-1-0 { z-index: 10; }
+        &:not(.is-dragging):hover { transform: translateY(-26px) scale(1.08) !important; box-shadow: 0 18px 36px rgba(0,0,0,.75); z-index: 100 !important; }
+        &.is-dragging { cursor: grabbing !important; opacity: .95; box-shadow: 0 24px 48px rgba(0,0,0,.85),0 0 20px rgba(241,196,15,.5) !important; z-index: 1000 !important; transition: none !important; }
     }
 }
 
-.card.animate-deal {
-    animation: dealing 0.65s cubic-bezier(0.19, 1, 0.22, 1) forwards;
-}
-
-.card.appearing {
-    animation: cardAppear 0.3s ease-out forwards;
-}
-
-@keyframes cardAppear {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
-
-@keyframes shake {
-    0% { transform: translate(1px, 1px) rotate(0deg); }
-    10% { transform: translate(-1px, -2px) rotate(-1deg); }
-    20% { transform: translate(-3px, 0px) rotate(1deg); }
-    30% { transform: translate(3px, 2px) rotate(0deg); }
-    40% { transform: translate(1px, -1px) rotate(1deg); }
-    50% { transform: translate(-1px, 2px) rotate(-1deg); }
-    60% { transform: translate(-3px, 1px) rotate(0deg); }
-    70% { transform: translate(3px, 1px) rotate(-1deg); }
-    80% { transform: translate(-1px, -1px) rotate(1deg); }
-    90% { transform: translate(1px, 2px) rotate(0deg); }
-    100% { transform: translate(1px, -2px) rotate(-1deg); }
-}
-
-.shake {
-    animation: shake 0.5s;
-    animation-iteration-count: 0.8;
-}
-
-/* Dorso del mazo (pixel art) */
-.card-deck {
-    background-image: url('../assets/cards_tatu/carta_reverso.png') !important;
-    background-size: 100% 100% !important;
-    background-position: center !important;
-    background-color: transparent !important;
-    border: none !important;
-    /* Efecto visual de Cartas Apiladas */
-    box-shadow: 
-        1px 1px 0 #fff, 
-        2px 2px 0 #7f8c8d, 
-        3px 3px 0 #fff, 
-        4px 4px 0 #7f8c8d, 
-        5px 5px 0 #fff, 
-        6px 6px 0 #7f8c8d, 
-        7px 7px 0 #fff, 
-        8px 8px 0 #7f8c8d, 
-        12px 12px 20px rgba(0,0,0,0.7) !important;
-}
-
-/* Modificadores para cartas Pixel Art */
-.pixel-card {
-    background-color: transparent !important;
-    border: none !important;
-    image-rendering: -webkit-optimize-contrast;
-    image-rendering: crisp-edges;
-    image-rendering: pixelated;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.5);
-    border-radius: 4px;
-    overflow: visible;
-}
-.pixel-card.card-facedown {
-    background-image: url('../assets/cards_tatu/carta_reverso.png') !important;
-    background-size: 100% 100% !important;
-    background-position: center !important;
-    background-color: transparent !important;
-    border: none !important;
-}
-.pieza-label-pixel {
-    position: absolute;
-    bottom: -18px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--gold);
-    color: black;
-    font-size: 0.65rem;
-    font-weight: 900;
-    padding: 2px 8px;
-    border-radius: 4px;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.5);
-    white-space: nowrap;
-    z-index: 10;
-}
-
-/* Disposición del mazo y la muestra: menor tamaño por perspectiva y alejados de las cartas jugadas */
-.deck-area {
-    display: flex;
-    align-items: center;
-    transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); 
-    z-index: 2500; 
-    position: absolute;
-    pointer-events: none;
-}
-
-.deck-area .card {
-    width: 88px !important;
-    height: 136px !important;
-}
-
-/* El mazo al lado del Jugador Sur (Asiento 0 - Abajo Derecha) */
-.deck-seat-0, .deck-mi-derecha {
-    position: absolute;
-    bottom: 27%;
-    right: 17%;
-    top: auto;
-    left: auto;
-    z-index: 2500;
-}
-
-/* El mazo al lado del Rival Este (Asiento 1 - Arriba/Centro Derecha) */
-.deck-seat-1 {
-    position: absolute;
-    top: 28%;
-    right: 17%;
-    bottom: auto;
-    left: auto;
-    z-index: 2500;
-}
-
-/* El mazo al lado del Compañero Norte (Asiento 2 - Arriba Izquierda) */
-.deck-seat-2, .deck-su-derecha {
-    position: absolute;
-    top: 26%;
-    left: 17%;
-    bottom: auto;
-    right: auto;
-    z-index: 2500;
-}
-
-/* El mazo al lado del Rival Oeste (Asiento 3 - Abajo/Centro Izquierda) */
-.deck-seat-3 {
-    position: absolute;
-    bottom: 28%;
-    left: 17%;
-    top: auto;
-    right: auto;
-    z-index: 2500;
-}
-
-/* --- MODO 4 JUGADORES (2 vs 2): Cuadrantes limpios para no solapar con las manos ni paneles --- */
-.deck-4p.deck-seat-0 {
-    top: auto !important;
-    bottom: 35% !important;
-    right: 20% !important;
-    left: auto !important;
-    transform: none !important;
-}
-
-.deck-4p.deck-seat-1 {
-    top: 15% !important;
-    bottom: auto !important;
-    right: 18% !important;
-    left: auto !important;
-    transform: none !important;
-}
-
-.deck-4p.deck-seat-2 {
-    top: 15% !important;
-    bottom: auto !important;
-    left: 18% !important;
-    right: auto !important;
-    transform: none !important;
-}
-
-.deck-4p.deck-seat-3 {
-    top: auto !important;
-    bottom: 35% !important;
-    left: 20% !important;
-    right: auto !important;
-    transform: none !important;
-}
-
-.card-deck {
-    z-index: 5; /* Mazo siempre encima de la muestra */
-    position: relative;
-    /* Efecto visual de Cartas Apiladas */
-    box-shadow: 
-        1px 1px 0 #fff, 
-        2px 2px 0 #7f8c8d, 
-        3px 3px 0 #fff, 
-        4px 4px 0 #7f8c8d, 
-        5px 5px 0 #fff, 
-        6px 6px 0 #7f8c8d, 
-        7px 7px 0 #fff, 
-        8px 8px 0 #7f8c8d, 
-        12px 12px 20px rgba(0,0,0,0.7) !important;
-}
-
-.card-muestra {
-    z-index: 1; /* Muestra enterrada debajo del mazo */
-    position: absolute;
-    top: -34px;
-    box-shadow: 0 5px 15px rgba(0,0,0,0.85);
-}
-
-/* La Muestra asoma más hacia arriba y al centro con su ángulo realista, pisada abajo por el mazo */
-.deck-seat-0 .card-muestra,
-.deck-seat-1 .card-muestra,
-.deck-mi-derecha .card-muestra {
-    left: -44px;
-    top: -34px;
-    --fan-transform: rotate(-22deg);
-    transform: rotate(-22deg);
-}
-
-.deck-seat-2 .card-muestra,
-.deck-seat-3 .card-muestra,
-.deck-su-derecha .card-muestra {
-    left: 44px;
-    top: -34px;
-    --fan-transform: rotate(22deg);
-    transform: rotate(22deg);
-}
-
-/* Manos de jugadores */
-.opponent-hand {
-    display: flex;
-    gap: 0 !important;
-    padding: 8px 20px;
-    justify-content: center;
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    perspective: 1000px;
-    top: 32px;
-    z-index: 1000;
-}
-
-.player-hand {
-    display: flex;
-    gap: 0;
-    padding: 10px 24px 20px 24px;
-    justify-content: center;
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    perspective: 1200px;
-    bottom: 22px;
-    z-index: 5000;
-    user-select: none;
-    -webkit-user-select: none;
-}
-
-.player-hand .card {
-    cursor: grab;
-    margin: 0 -10px;
-    transform-origin: 50% 125%;
-    transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 0.2s ease;
-    touch-action: none;
-    position: relative;
-}
-
-.player-hand .card:active {
-    cursor: grabbing;
-}
-
-/* Efecto Abanico (Fan) según cantidad de cartas en mano del jugador */
-/* 3 cartas */
-.player-hand .card.fan-3-0 {
-    --fan-transform: rotate(-8deg) translateY(6px);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-.player-hand .card.fan-3-1 {
-    --fan-transform: rotate(0deg) translateY(-2px);
-    transform: var(--fan-transform);
-    z-index: 20;
-}
-.player-hand .card.fan-3-2 {
-    --fan-transform: rotate(8deg) translateY(6px);
-    transform: var(--fan-transform);
-    z-index: 30;
-}
-
-/* 2 cartas */
-.player-hand .card.fan-2-0 {
-    --fan-transform: rotate(-5deg) translateY(3px);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-.player-hand .card.fan-2-1 {
-    --fan-transform: rotate(5deg) translateY(3px);
-    transform: var(--fan-transform);
-    z-index: 20;
-}
-
-/* 1 carta */
-.player-hand .card.fan-1-0 {
-    --fan-transform: rotate(0deg) translateY(0);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-
-/* Perspectiva y Abanico Realista para la Mano del Rival / Oponente y Compañero (Norte)
-   Visto desde la perspectiva del jugador: el rival sostiene las cartas desde arriba (top),
-   por lo que el abanico se abre hacia abajo (hacia el paño/jugador). */
-.opponent-hand, .partner-hand {
-    gap: 0 !important;
-}
-
-.opponent-hand .card, .partner-hand .card {
-    width: 74px;
-    height: 115px;
-    margin: 0 -14px !important;
-    transform-origin: 50% -10% !important;
-    transition: transform 0.22s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.2s ease !important;
-    box-shadow: 0 5px 14px rgba(0,0,0,0.65);
-}
-
-/* 3 cartas rival/compañero en abanico realista (desde la perspectiva del jugador) */
-.opponent-hand .card.fan-3-0, .partner-hand .card.fan-3-0 {
-    --fan-transform: rotate(12deg) translateY(-1px);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-.opponent-hand .card.fan-3-1, .partner-hand .card.fan-3-1 {
-    --fan-transform: rotate(0deg) translateY(4px);
-    transform: var(--fan-transform);
-    z-index: 20;
-}
-.opponent-hand .card.fan-3-2, .partner-hand .card.fan-3-2 {
-    --fan-transform: rotate(-12deg) translateY(-1px);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-
-/* 2 cartas rival/compañero */
-.opponent-hand .card.fan-2-0, .partner-hand .card.fan-2-0 {
-    --fan-transform: rotate(7deg) translateY(2px);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-.opponent-hand .card.fan-2-1, .partner-hand .card.fan-2-1 {
-    --fan-transform: rotate(-7deg) translateY(2px);
-    transform: var(--fan-transform);
-    z-index: 20;
-}
-
-/* 1 carta rival/compañero */
-.opponent-hand .card.fan-1-0, .partner-hand .card.fan-1-0 {
-    --fan-transform: rotate(0deg) translateY(0);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-
-/* --- MENÚ HAMBURGUESA SUPERIOR DERECHO (Ajustes, Señas, Marcador) --- */
-#contenedor-menu-hamburguesa {
-    position: absolute;
-    top: 15px;
-    right: 15px;
-    z-index: 10100;
-}
-
-#btn-menu-hamburguesa {
-    background: rgba(255, 255, 255, 0.18) !important;
-    width: 44px !important;
-    height: 44px !important;
-    padding: 0 !important;
-    border-radius: 50% !important;
-    border: 1px solid rgba(255, 255, 255, 0.35) !important;
-    font-size: 1.35rem !important;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35) !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    cursor: pointer !important;
-    color: #fff !important;
-    transition: background 0.2s, transform 0.2s;
-}
-
-#btn-menu-hamburguesa:hover {
-    background: rgba(255, 255, 255, 0.28) !important;
-    transform: scale(1.05);
-}
-
-#menu-hamburguesa-dropdown {
-    animation: menuPop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
-}
-
-@keyframes menuPop {
-    from { opacity: 0; transform: translateY(-8px) scale(0.96); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-.btn-menu-item {
-    display: flex !important;
-    align-items: center !important;
-    gap: 10px !important;
-    width: 100% !important;
-    background: rgba(255, 255, 255, 0.08) !important;
-    border: 1px solid rgba(255, 255, 255, 0.15) !important;
-    border-radius: 8px !important;
-    padding: 10px 14px !important;
-    color: #fff !important;
-    font-size: 0.92rem !important;
-    font-family: inherit !important;
-    font-weight: 600 !important;
-    cursor: pointer !important;
-    text-align: left !important;
-    box-shadow: none !important;
-    text-transform: none !important;
-    transition: background 0.2s, border-color 0.2s, color 0.2s !important;
-}
-
-.btn-menu-item:hover {
-    background: rgba(241, 196, 15, 0.2) !important;
-    border-color: var(--gold) !important;
-    color: var(--gold) !important;
-}
-
-/* Hover: carta erguida, elevada y destacada */
-.player-hand .card:not(.is-dragging):hover {
-    transform: translateY(-26px) scale(1.08) rotate(0deg) !important;
-    box-shadow: 0 18px 36px rgba(0, 0, 0, 0.75), 0 0 12px rgba(255, 255, 255, 0.2);
-    z-index: 100 !important;
-}
-
-/* Estado de la carta arrastrada para reordenar */
-.player-hand .card.is-dragging {
-    cursor: grabbing !important;
-    opacity: 0.95;
-    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.85), 0 0 20px rgba(241, 196, 15, 0.5) !important;
-    z-index: 1000 !important;
-    transition: none !important;
-}
-
-/* Clases de apoyo para desplazamiento fluido de cartas vecinas */
-.player-hand .card.shift-left {
-    transform: translateX(calc(-1 * (var(--card-width) + 12px))) !important;
-}
-.player-hand .card.shift-right {
-    transform: translateX(calc(var(--card-width) + 12px)) !important;
-}
-
-.pieza-glowing {
-    border-color: var(--gold) !important;
-    box-shadow: 0 0 20px rgba(241, 196, 15, 0.8) !important;
-}
-
-/* Panel de UI en Glassmorphism moderno */
-.glass {
-    background: rgba(255, 255, 255, 0.05);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 25px;
-    border-radius: 16px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-    min-width: 250px;
-}
-
-.glass h2 {
-    margin: 0 0 15px 0;
-    color: var(--gold);
-    font-size: 1.4rem;
-    letter-spacing: 1px;
-}
-
-.glass p {
-    margin: 8px 0;
-    font-size: 1rem;
-    color: #ddd;
-}
-
-.highlight {
-    color: #fff;
-    font-weight: bold;
-    font-size: 1.1rem;
-}
-
-.btn-primary {
-    background: linear-gradient(135deg, #1abc9c, #16a085);
-    border: none;
-    padding: 12px 24px;
-    border-radius: 8px;
-    color: white;
-    font-weight: bold;
-    font-size: 1rem;
-    cursor: pointer;
-    width: 100%;
-    margin-top: 20px;
-    transition: transform 0.2s, filter 0.2s;
-    font-family: inherit;
-    text-transform: uppercase;
-}
-
-.btn-primary:hover {
-    transform: translateY(-3px);
-    filter: brightness(1.2);
-}
-
-.btn-action {
-    background: linear-gradient(135deg, #e67e22, #d35400);
-    border: none;
-    padding: 12px;
-    border-radius: 8px;
-    color: white;
-    font-weight: 800;
-    cursor: pointer;
-    font-family: inherit;
-    transition: all 0.2s;
-    font-size: 1.1rem;
-    box-shadow: 0 4px 0 #a34100, 0 8px 15px rgba(0,0,0,0.3);
-    text-transform: uppercase;
-}
-.btn-action:active {
-    transform: translateY(2px);
-    box-shadow: 0 2px 0 #a34100, 0 4px 10px rgba(0,0,0,0.3);
-}
-.btn-action:hover {
-    filter: brightness(1.1);
-}
-.btn-truco {
-    background: linear-gradient(135deg, #9b59b6, #8e44ad);
-    box-shadow: 0 4px 0 #5b2c6f, 0 8px 15px rgba(0,0,0,0.3);
-}
-.btn-truco:active {
-    box-shadow: 0 2px 0 #5b2c6f, 0 4px 10px rgba(0,0,0,0.3);
-}
-
-@keyframes popIn {
-    0% { opacity: 0; transform: translate(-50%, -40%) scale(0.9); }
-    100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-}
-
-.modal-animate-pop {
-    animation: popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards !important;
-}
-
-.card-content {
-    width: 100%;
-    height: 100%;
-    position: relative;
-    z-index: 2;
-    padding: 2px 6px;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    align-items: center;
-    /* Patrón de fondo sutil para las cartas españolas */
-    background: 
-        radial-gradient(circle at 50% 50%, rgba(0,0,0,0.02) 0%, transparent 70%),
-        linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9));
-}
-
-/* El marco característico de la baraja española (las "pintas") */
-.card-inner-frame {
-    position: absolute;
-    top: 4px; left: 4px; right: 4px; bottom: 4px;
-    border: 2px solid #222;
-    border-radius: 4px;
-    pointer-events: none;
-    z-index: 10;
-}
-
-/* Recreando los cortes de las pintas nativamente con CSS Pseudo-Elements */
-/* Oro no tiene cortes en la baraja española */
-.pinta-copa::before {
-    content: ""; position: absolute;
-    top: -4px; left: 50%; transform: translateX(-50%);
-    width: 20%; height: 4px; background: #fff;
-}
-.pinta-espada::before {
-    content: ""; position: absolute;
-    top: -4px; left: 20%; width: 12%; height: 4px; background: #fff;
-}
-.pinta-espada::after {
-    content: ""; position: absolute;
-    top: -4px; right: 20%; width: 12%; height: 4px; background: #fff;
-}
-.pinta-basto::before {
-    content: ""; position: absolute;
-    top: -4px; left: 15%; width: 15%; height: 4px; background: #fff;
-}
-.pinta-basto::after {
-    content: ""; position: absolute;
-    top: -4px; right: 15%; width: 15%; height: 4px; background: #fff;
-}
-.pinta-basto-mid {
-    position: absolute;
-    top: -4px; left: 50%; transform: translateX(-50%);
-    width: 15%; height: 4px; background: #fff;
-}
-
-.card-value-top, .card-value-bot {
-    font-size: 1.3rem; margin:0; padding:0;
-    font-weight: 800;
-    line-height: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-}
-.card-value-top { align-self: flex-start; }
-.card-value-bot { align-self: flex-end; transform: rotate(180deg); }
-
-.card-suit-main {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    width: 55%;
-    position: relative;
-    max-height: 60%;
-}
-
-.suit-svg {
-    width: 100%;
-    height: 100%;
-    filter: drop-shadow(1px 2px 2px rgba(0,0,0,0.3));
-    object-fit: contain;
-}
-
-.figura-text {
-    position: absolute;
-    top: -10px;
-    font-size: clamp(0.55rem, 2vw, 0.70rem);
-    font-weight: 900;
-    letter-spacing: 1px;
-    color: rgba(0,0,0,0.5);
-    text-transform: uppercase;
-}
-
-/* Clases específicas por palo para estilo Premium */
-.palo-espada { color: #2c3e50; }
-.palo-basto { color: #27ae60; }
-.palo-oro { color: #d35400; }
-.palo-copa { color: #c0392b; }
-
-.pieza-label {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%) rotate(-45deg);
-    font-size: 0.6rem;
-    background: var(--gold);
-    color: black;
-    padding: 2px 10px;
-    font-weight: bold;
-    text-transform: uppercase;
-    opacity: 0.4;
-    white-space: nowrap;
-    z-index: 1;
-    pointer-events: none;
-}
-
-/* UI Registro de Bazas: tamaño compacto coincidente con punto de chat (11px) y acabado nítido */
-.baza-slot {
-    width: 11px;
-    height: 11px;
-    border-radius: 50%;
-    border: 1.5px solid rgba(255,255,255,0.6);
-    background: rgba(0, 0, 0, 0.35);
-    transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-    box-shadow: 0 1px 4px rgba(0,0,0,0.5);
-}
-.baza-p { background: #1abc9c; border-color: #16a085; box-shadow: 0 0 6px rgba(26, 188, 156, 0.8); } /* Jugador gana */
-.baza-o { background: #e74c3c; border-color: #c0392b; box-shadow: 0 0 6px rgba(231, 76, 60, 0.8); } /* Oponente gana */
-.baza-e { background: #f1c40f; border-color: #f39c12; box-shadow: 0 0 6px rgba(241, 196, 15, 0.8); } /* Empate parada */
-
-/* --- MARCADOR GLOBAL (AUTO-OCULTO) --- */
-#mini-marcador {
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-    transform: translateX(-50%) translateY(-20px) scale(0.9) !important;
-    z-index: 8000;
-}
-#mini-marcador.show-score {
-    opacity: 1;
-    pointer-events: auto;
-}
-
-/* --- 4 PLAYERS (2 vs 2 / PAREJAS) - BASE DESKTOP --- */
-.seat-badge {
-    background: rgba(0,0,0,0.6);
-    border: 1px solid rgba(255,215,0,0.3);
-    color: #eee;
-    font-size: 0.72rem;
-    font-weight: bold;
-    padding: 3px 8px;
-    border-radius: 12px;
-    text-align: center;
-    backdrop-filter: blur(4px);
-    pointer-events: none;
-    z-index: 100;
-}
-
-.seat-badge.active-turn {
-    border-color: var(--gold);
-    color: var(--gold);
-    box-shadow: 0 0 10px rgba(241, 196, 15, 0.6);
-    animation: turn-pulse 1s infinite alternate;
-}
-
-@keyframes turn-pulse {
-    from { transform: scale(1); }
-    to { transform: scale(1.08); }
-}
-
-.partner-hand {
-    position: absolute;
-    top: 38px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    gap: 0 !important;
-    z-index: 1000;
-}
-
-.rival-left-hand {
-    position: absolute;
-    left: 18px;
-    top: 46%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    z-index: 1000;
-}
-
-.rival-right-hand {
-    position: absolute;
-    right: 18px;
-    top: 46%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    z-index: 1000;
-}
-
-.rival-left-hand .card,
-.rival-right-hand .card {
-    width: 66px;
-    height: 102px;
-    margin: -18px 0;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.65);
-}
-
-.rival-left-hand .card.fan-3-0, .rival-right-hand .card.fan-3-0 {
-    --fan-transform: rotate(-12deg) translateX(-3px);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-.rival-left-hand .card.fan-3-1, .rival-right-hand .card.fan-3-1 {
-    --fan-transform: rotate(0deg) translateX(2px);
-    transform: var(--fan-transform);
-    z-index: 20;
-}
-.rival-left-hand .card.fan-3-2, .rival-right-hand .card.fan-3-2 {
-    --fan-transform: rotate(12deg) translateX(-3px);
-    transform: var(--fan-transform);
-    z-index: 30;
-}
-.rival-left-hand .card.fan-2-0, .rival-right-hand .card.fan-2-0 {
-    --fan-transform: rotate(-7deg);
-    transform: var(--fan-transform);
-    z-index: 10;
-}
-.rival-left-hand .card.fan-2-1, .rival-right-hand .card.fan-2-1 {
-    --fan-transform: rotate(7deg);
-    transform: var(--fan-transform);
-    z-index: 20;
-}
-
-.play-area-4p {
-    position: absolute;
-    top: 47%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 240px;
-    height: 240px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    pointer-events: none;
-    z-index: 4000;
-}
-
-.play-area-4p .card {
-    width: 76px;
-    height: 118px;
-    box-shadow: 0 6px 18px rgba(0,0,0,0.65);
-}
-
-.play-area-4p .slot-south {
-    position: absolute;
-    bottom: 0;
-    left: 50%;
-    transform: translateX(-50%);
-}
-
-.play-area-4p .slot-north {
-    position: absolute;
-    top: 0;
-    left: 50%;
-    transform: translateX(-50%);
-}
-
-.play-area-4p .slot-west {
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-}
-
-.play-area-4p .slot-east {
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
-}
-
-/* --- RESPONSIVIDAD PARA CELULARES Y VISTA VERTICAL --- */
+/* 4 Jugadores */
+.rival-left-hand, .rival-right-hand { position: absolute; top: 46%; transform: translateY(-50%); display: flex; flex-direction: column; z-index: 1000;
+    & .card { width: 66px; height: 102px; margin: -18px 0; box-shadow: 0 4px 12px rgba(0,0,0,.65);
+        &.fan-3-0 { transform: rotate(-12deg) translateX(-3px); z-index: 10; }
+        &.fan-3-1 { transform: translateX(2px); z-index: 20; }
+        &.fan-3-2 { transform: rotate(12deg) translateX(-3px); z-index: 30; }
+        &.fan-2-0 { transform: rotate(-7deg); z-index: 10; }
+        &.fan-2-1 { transform: rotate(7deg); z-index: 20; }
+    }
+}
+.rival-left-hand { left: 18px; }
+.rival-right-hand { right: 18px; }
+.play-area-4p { width: 240px; height: 240px;
+    & .card { width: 76px; height: 118px; box-shadow: 0 6px 18px rgba(0,0,0,.65); }
+    & .slot-south { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
+    & .slot-north { position: absolute; top: 0; left: 50%; transform: translateX(-50%); }
+    & .slot-west { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
+    & .slot-east { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+}
+
+/* Menú, Glass, Botones y HUD */
+#contenedor-menu-hamburguesa { position: absolute; top: 15px; right: 15px; z-index: 10100; }
+#btn-chat-toggle { position: absolute; top: 15px; left: 15px; z-index: 10100; display: none; }
+.icon-circle-btn, #btn-menu-hamburguesa { background: rgba(255,255,255,.18) !important; width: 44px !important; height: 44px !important; padding: 0 !important; border-radius: 50% !important; border: 1px solid rgba(255,255,255,.35) !important; font-size: 1.3rem !important; box-shadow: 0 4px 12px rgba(0,0,0,.35) !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; cursor: pointer !important; color: #fff !important; position: relative; }
+.menu-dropdown { display: none; position: absolute; top: 52px; right: 0; min-width: 190px; padding: 8px; border-radius: 14px; background: rgba(14,28,20,.96); border: 1px solid var(--g4); box-shadow: 0 12px 35px rgba(0,0,0,.75); flex-direction: column; gap: 6px; z-index: 10101; }
+.btn-menu-item { display: flex !important; align-items: center !important; gap: 10px !important; width: 100% !important; background: rgba(255,255,255,.08) !important; border: 1px solid var(--w1) !important; border-radius: 8px !important; padding: 10px 14px !important; color: #fff !important; font: 600 .92rem inherit !important; cursor: pointer !important; text-align: left !important; box-shadow: none !important; text-transform: none !important; &:hover { background: rgba(241,196,15,.2) !important; border-color: var(--gold) !important; color: var(--gold) !important; } }
+
+.glass { background: rgba(255,255,255,.05); backdrop-filter: blur(12px); border: 1px solid var(--w1); padding: 25px; border-radius: 16px; box-shadow: 0 8px 32px rgba(0,0,0,.4); min-width: 250px; & h2 { margin: 0 0 15px; color: var(--gold); font-size: 1.4rem; } & p { margin: 8px 0; color: #ddd; } }
+.highlight { color: #fff; font-weight: 700; font-size: 1.1rem; }
+.btn-primary { background: linear-gradient(135deg,#1abc9c,#16a085); border: none; padding: 12px 24px; border-radius: 8px; color: #fff; font: 700 1rem inherit; cursor: pointer; width: 100%; margin-top: 20px; text-transform: uppercase; }
+.btn-action { background: linear-gradient(135deg,#e67e22,#d35400); border: none; padding: 12px; border-radius: 8px; color: #fff; font: 800 1.1rem inherit; cursor: pointer; box-shadow: 0 4px 0 #a34100,0 8px 15px rgba(0,0,0,.3); text-transform: uppercase; }
+.btn-truco { background: linear-gradient(135deg,#9b59b6,#8e44ad); box-shadow: 0 4px 0 #5b2c6f,0 8px 15px rgba(0,0,0,.3); }
+@keyframes popIn { from { opacity: 0; transform: translate(-50%,-40%) scale(.9); } to { opacity: 1; transform: translate(-50%,-50%) scale(1); } }
+.modal-animate-pop { animation: popIn .3s var(--spring) forwards !important; }
+
+.baza-slot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.6); background: rgba(0,0,0,.35); transition: all .3s var(--spring); }
+.baza-p { background: #1abc9c; border-color: #16a085; }
+.baza-o { background: #e74c3c; border-color: #c0392b; }
+.baza-e { background: var(--gold); border-color: #f39c12; }
+
+#mini-bazas { position: absolute; top: 7px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 100; }
+#mini-marcador { position: absolute; top: -5px; left: 50%; padding: 4px 15px; min-width: unset; cursor: pointer; display: flex; gap: 15px; align-items: center; border-radius: 0 0 15px 15px; opacity: 0; pointer-events: none; transition: opacity .5s,transform .5s var(--spring); transform: translateX(-50%) translateY(-20px) scale(.9) !important; z-index: 8000; &.show-score { opacity: 1; pointer-events: auto; } }
+#ayudante-puntos { display: none; position: absolute; top: 60px; right: 15px; padding: 15px 20px; border-radius: 12px; flex-direction: column; gap: 8px; z-index: 10000; font-size: 1.1rem; min-width: unset; border: 1px solid var(--w2); }
+#actions-panel { display: none; position: absolute; bottom: 30px; right: 30px; text-align: center; max-width: 200px; z-index: 10000; }
+#btn-repartir { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 15000; min-width: 220px; width: auto; font-size: 1.15rem; padding: 14px 22px; border-radius: 12px; }
+#turn-timer-container { display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 6px; background: rgba(0,0,0,.5); z-index: 10005; }
+#turn-timer-bar { width: 100%; height: 100%; background: linear-gradient(90deg,#27ae60,var(--gold),#e74c3c); transition: width 1s linear; }
+#turn-timer-seconds { display: none; position: fixed; top: 2px; left: 50%; transform: translateX(-50%); z-index: 10006; font-size: .65rem; font-weight: 600; color: rgba(255,255,255,.7); pointer-events: none; }
+#estado-rival { display: none; position: absolute; top: 140px; left: 50%; transform: translateX(-50%); padding: 5px 15px; border-radius: 20px; font-size: .8rem; color: #aaa; z-index: 100; min-width: unset; }
+#game-feed { position: absolute; top: 100px; left: 30px; width: 240px; max-height: 45vh; overflow: hidden; display: flex; flex-direction: column; gap: 10px; pointer-events: none; z-index: 10; }
+.feed-msg { background: rgba(0,0,0,.75); backdrop-filter: blur(8px); border-left: 5px solid var(--gold); padding: 12px 18px; border-radius: 4px 15px 15px 4px; font-size: .95rem; animation: slideIn .4s var(--spring) forwards; opacity: 0; transition: all .5s;
+    &.rival { border-left-color: #e74c3c; background: rgba(192,57,43,.25); }
+    &.propio { border-left-color: #3498db; background: rgba(52,152,219,.25); }
+    &.sistema { border-left-color: #1abc9c; font-style: italic; }
+}
+@keyframes slideIn { from { transform: translateX(-40px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* Lobby y Red */
+#lobby-espera { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 60000; text-align: center; flex-direction: column; gap: 18px; min-width: 320px; max-width: 90vw; padding: 32px; border: 1px solid var(--gold); }
+#lobby-codigo { font: 800 3rem monospace; color: var(--gold); letter-spacing: 6px; margin: 6px 0; }
+.loader, .loader-small { border-radius: 50%; animation: spin 1s linear infinite; }
+.loader { border: 4px solid rgba(255,255,255,.05); border-left-color: var(--gold); width: 50px; height: 50px; margin: 10px auto; }
+.loader-small { border: 3px solid var(--w1); border-left-color: var(--gold); width: 25px; height: 25px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+#lista-salas-publicas { max-height: 180px; overflow-y: auto; margin-bottom: 20px; display: flex; flex-direction: column; gap: 8px; }
+.modal-active :is(.player-hand,.play-area,.deck-area,#mini-marcador,#ayudante-puntos) { z-index: 26000 !important; }
+.modal-active .card-muestra { box-shadow: 0 0 0 3px var(--gold),0 5px 20px rgba(241,196,15,.6) !important; }
+.sync-locked { pointer-events: none !important; opacity: .6 !important; filter: grayscale(50%) blur(1px) !important; }
+#overlay-sync { display: none; position: fixed; top: 60px; right: 15px; background: rgba(10,10,10,.75); z-index: 200000; flex-direction: row; align-items: center; pointer-events: none; gap: 8px; padding: 6px 14px; border-radius: 20px; border: 1px solid var(--g4); }
+#overlay-reconnecting { display: none; background: rgba(0,0,0,.85); z-index: 100000; backdrop-filter: blur(10px); flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+
+/* Chat y Voz WebRTC */
+.floating-chat-trigger { position: fixed; bottom: 24px; left: 24px; z-index: 10010; display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 999px; background: rgba(13,33,23,.95); border: 1.5px solid var(--g4); color: #fff; font: 700 .92rem inherit; cursor: pointer; box-shadow: var(--sh); &.chat-open { background: rgba(241,196,15,.22); border-color: var(--gold); color: var(--gold); } }
+.chat-status-dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; border: 2px solid #0d1f16; flex-shrink: 0;
+    &.dot-verde { background: #2ecc71; }
+    &.dot-amarillo { background: var(--gold); animation: dotPulse 1.1s infinite alternate; }
+    &.dot-rojo { background: #e74c3c; animation: dotPulse 1s infinite alternate; }
+}
+@keyframes dotPulse { from { transform: scale(1); } to { transform: scale(1.25); } }
+.chat-unread-badge { position: absolute; top: -6px; right: -6px; background: var(--gold); color: #111; font-size: .68rem; font-weight: 800; min-width: 19px; height: 19px; border-radius: 999px; display: flex; align-items: center; justify-content: center; padding: 0 5px; border: 1.5px solid #0d1f16; }
+.voice-active-dot { font-size: .75rem; animation: dotPulse 1s infinite alternate; }
+
+.chat-drawer { position: fixed !important; right: 16px; top: 64px; bottom: 20px; width: 335px; max-width: calc(100vw - 24px); z-index: 25050 !important; display: flex; flex-direction: column; border-radius: 18px; background: rgba(11,25,18,.96); border: 1px solid var(--g4); box-shadow: 0 20px 55px rgba(0,0,0,.85); overflow: hidden; padding: 0 !important; min-width: unset !important; }
+.chat-drawer-header, .chat-tabs-bar, .chat-input-form { display: flex; align-items: center; gap: 8px; background: rgba(0,0,0,.45); }
+.chat-drawer-header { justify-content: space-between; padding: 12px 15px; border-bottom: 1px solid var(--w1); }
+.chat-header-title { display: flex; align-items: center; gap: 8px; font: 700 .95rem inherit; color: var(--gold); }
+.chat-room-badge { font-size: .65rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(46,204,113,.18); color: #2ecc71; border: 1px solid rgba(46,204,113,.35); }
+.btn-icon-small { background: var(--w1); border: 1px solid var(--w2); color: #ccc; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
+.chat-tabs-bar { border-bottom: 1px solid var(--w1); padding: 6px 10px; }
+.chat-tab-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px; border: 1px solid transparent; border-radius: 8px; background: none; color: #aaa; font-size: .82rem; font-weight: 600; cursor: pointer; &.active { color: #fff; background: rgba(212,175,55,.22); border-color: var(--g4); } }
+.history-count-badge { background: var(--gold); color: #000; font-size: .65rem; font-weight: 800; padding: 1px 6px; border-radius: 10px; }
+
+.chat-history-container, .chat-messages-container { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.chat-history-item { display: flex; gap: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,.04); border: 1px solid var(--w1); font-size: .83rem;
+    &.tipo-carta { border-left: 3px solid #3498db; } &.tipo-canto { border-left: 3px solid var(--gold); }
+    &.tipo-baza { border-left: 3px solid #2ecc71; } &.tipo-muestra { border-left: 3px solid #e67e22; } &.tipo-ronda { border-left: 3px solid #9b59b6; }
+}
+.chat-history-body { flex: 1; min-width: 0; }
+.chat-history-header { display: flex; justify-content: space-between; font-size: .78rem; margin-bottom: 2px; }
+.chat-history-autor { font-weight: 700; color: #e0e0e0; &.autor-yo { color: var(--gold); } &.autor-rival { color: #e74c3c; } &.autor-companero { color: #1abc9c; } }
+.chat-history-time { font-size: .65rem; color: #777; }
+.chat-history-text { color: #ddd; line-height: 1.35; word-break: break-word; }
+
+.voice-call-bar { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: rgba(15,36,26,.95); border-bottom: 1px solid var(--w1); }
+.voice-call-info, .voice-call-actions, .voice-active-controls { display: flex; align-items: center; gap: 8px; width: 100%; }
+.voice-status-icon { width: 30px; height: 30px; border-radius: 50%; background: var(--w1); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.voice-status-texts { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.voice-status-label { font-size: .76rem; font-weight: 700; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-users-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.voice-user-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; background: rgba(0,0,0,.35); border: 1px solid var(--w1); font-size: .67rem;
+    &.is-speaking { border-color: #2ecc71; background: rgba(46,204,113,.2); & .voice-speaking-dot { background: #2ecc71; } }
+    &.is-muted { opacity: .65; }
+}
+.voice-speaking-dot { width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+.btn-voice-action { width: 100%; padding: 7px 12px; border-radius: 9px; border: 1px solid rgba(46,204,113,.5); background: rgba(46,204,113,.18); color: #2ecc71; font: 700 .78rem inherit; cursor: pointer; display: flex; justify-content: center; gap: 6px; }
+.btn-voice-icon { flex: 1; padding: 6px 0; border-radius: 8px; border: 1px solid var(--w2); background: var(--w1); color: #fff; cursor: pointer; &.is-muted, &.is-deafened { background: rgba(243,156,18,.25); border-color: #f39c12; color: var(--gold); } }
+.btn-voice-hangup { background: rgba(231,76,60,.25); border-color: rgba(231,76,60,.55); }
+
+.chat-empty-state { margin: auto; text-align: center; color: #94a3b8; font-size: .82rem; padding: 20px 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; & span { font-size: 2rem; opacity: .8; } }
+.chat-msg-bubble { max-width: 85%; padding: 8px 12px; border-radius: 14px; font-size: .85rem; line-height: 1.35; word-wrap: break-word;
+    &.msg-own { align-self: flex-end; background: rgba(241,196,15,.2); border: 1px solid var(--g4); border-bottom-right-radius: 4px; }
+    &.msg-remote { align-self: flex-start; background: var(--w1); border: 1px solid var(--w2); border-bottom-left-radius: 4px; }
+    &.msg-reaction { font-size: .95rem; font-weight: 700; }
+}
+.chat-msg-meta { display: flex; justify-content: space-between; gap: 8px; font-size: .65rem; margin-bottom: 3px; opacity: .8; }
+.chat-msg-author { font-weight: 700; color: var(--gold); }
+.chat-msg-time { font-size: .6rem; color: #94a3b8; }
+.chat-system-notice { align-self: center; font-size: .72rem; color: #94a3b8; background: rgba(255,255,255,.05); padding: 4px 10px; border-radius: 999px; }
+.chat-typing-indicator { align-self: flex-start; font-size: .72rem; font-style: italic; color: #2ecc71; background: rgba(46,204,113,.1); padding: 4px 10px; border-radius: 12px; }
+.chat-quick-reactions { display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto; background: rgba(0,0,0,.3); border-top: 1px solid var(--w1); }
+.quick-reaction-btn { flex: 0 0 auto; background: var(--w1); border: 1px solid var(--w2); color: #f8fafc; border-radius: 999px; padding: 5px 10px; font: 600 .74rem inherit; cursor: pointer; white-space: nowrap; }
+.chat-input-form { padding: 10px; border-top: 1px solid var(--w1); }
+.chat-text-input { flex: 1; background: var(--w1); border: 1px solid var(--w2); border-radius: 999px; padding: 8px 14px; color: #fff; font: .84rem inherit; outline: none; }
+.btn-chat-send { width: 36px; height: 36px; border-radius: 50%; border: none; background: linear-gradient(135deg,var(--gold),#e67e22); color: #111; font-weight: 800; cursor: pointer; }
+.floating-speech-bubbles-container { position: fixed; top: 74px; left: 50%; transform: translateX(-50%); z-index: 14000; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; width: 90%; max-width: 380px; }
+.speech-bubble-pop { background: rgba(11,25,18,.95); border: 1.5px solid var(--gold); padding: 7px 15px; border-radius: 999px; font-size: .84rem; font-weight: 600; box-shadow: var(--sh); display: inline-flex; gap: 6px; animation: popBubble 3.8s ease forwards; & .pop-author { color: var(--gold); font-weight: 800; white-space: nowrap; } }
+@keyframes popBubble { 0% { opacity: 0; transform: translateY(-12px) scale(.9); } 10%,85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-8px); } }
+
+/* Mobile */
 @media (max-width: 768px) {
-    :root {
-        --card-width: clamp(96px, 25.5vw, 110px);
-        --card-height: calc(var(--card-width) * 1.55);
-    }
-    
-    .table {
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        align-items: center;
-        height: 100svh;
-        min-height: -webkit-fill-available;
-        padding: 0;
-        overflow: hidden;
-        position: relative;
+    :root { --card-width: clamp(96px,25.5vw,110px); --card-height: calc(var(--card-width)*1.55); }
+    .table { height: 100svh; }
+    .mate-container, .floating-chat-trigger { display: none !important; }
+    .opciones-inicio { flex-direction: column !important; align-items: center; gap: 12px !important; width: 92%; max-width: 360px; & .glass { padding: 15px !important; width: 100% !important; box-sizing: border-box; } & h2 { font-size: 1.4rem !important; margin-bottom: 5px !important; } }
+
+    .opponent-hand { top: 42px !important; padding: 0 !important; z-index: 10; & .card { width: clamp(64px,16.5vw,74px) !important; height: calc(clamp(64px,16.5vw,74px)*1.55) !important; margin: 0 -12px !important; } }
+    .deck-area .card { width: clamp(62px,16vw,72px) !important; height: calc(clamp(62px,16vw,72px)*1.55) !important; }
+    :is(.deck-seat-0,.deck-mi-derecha,.deck-seat-1,.deck-seat-2,.deck-su-derecha,.deck-seat-3) { bottom: auto !important; transform: translateY(-50%) !important; }
+    :is(.deck-seat-0,.deck-mi-derecha,.deck-seat-1) { right: 10px !important; left: auto !important; & .card-muestra { left: -30px !important; top: -26px !important; } }
+    :is(.deck-seat-2,.deck-su-derecha,.deck-seat-3) { left: 10px !important; right: auto !important; & .card-muestra { left: 30px !important; top: -26px !important; } }
+    .deck-seat-0, .deck-mi-derecha { top: 54% !important; }
+    .deck-seat-1 { top: 34% !important; }
+    .deck-seat-2, .deck-su-derecha { top: 30% !important; }
+    .deck-seat-3 { top: 50% !important; }
+
+    .deck-4p { transform: none !important;
+        &.deck-seat-0, &.deck-seat-3 { top: auto !important; bottom: calc(130px + var(--card-height,155px) + 12px) !important; }
+        &.deck-seat-0 { right: 18px !important; } &.deck-seat-3 { left: 18px !important; }
+        &.deck-seat-1, &.deck-seat-2 { top: 15% !important; bottom: auto !important; }
+        &.deck-seat-1 { right: 14% !important; } &.deck-seat-2 { left: 14% !important; }
     }
 
-    /* Ocultar elementos decorativos que saturan la pantalla vertical */
-    .mate-container {
-        display: none !important;
-    }
+    .play-area { top: 42% !important; gap: clamp(10px,3vw,18px) !important; z-index: 3000 !important; max-width: 62vw !important; & .card { width: clamp(72px,19vw,84px) !important; height: calc(clamp(72px,19vw,84px)*1.55) !important; } }
+    #mesa-oponente { transform: translateY(-8px) scale(.95) rotate(-3deg) !important; }
+    #mesa-jugador { transform: translateY(8px) rotate(2deg) !important; }
 
-    .opciones-inicio {
-        flex-direction: column !important;
-        align-items: center;
-        gap: 12px !important;
-        width: 92%;
-        max-width: 360px;
+    .player-hand { bottom: calc(130px + env(safe-area-inset-bottom,0px)) !important; padding: 0 18px !important; max-width: 88vw !important; align-items: flex-end !important; box-sizing: border-box !important;
+        & .card { width: clamp(96px,25.5vw,110px) !important; height: calc(clamp(96px,25.5vw,110px)*1.55) !important; min-height: 148px !important; border-radius: 9px !important; margin: 0 -16px !important; }
     }
+    .pieza-label-pixel { top: -10px !important; bottom: auto !important; font-size: .62rem !important; padding: 2px 6px !important; }
 
-    .opciones-inicio .glass {
-        padding: 15px !important;
-        width: 100% !important;
-        box-sizing: border-box;
-    }
+    .partner-hand { top: 40px !important; & .card { width: clamp(54px,14.5vw,64px) !important; height: calc(clamp(54px,14.5vw,64px)*1.55) !important; margin: 0 -11px !important; } }
+    .rival-left-hand { left: 6px !important; top: 39% !important; }
+    .rival-right-hand { right: 6px !important; top: 39% !important; }
+    :is(.rival-left-hand,.rival-right-hand) .card { width: clamp(46px,12.5vw,56px) !important; height: calc(clamp(46px,12.5vw,56px)*1.55) !important; margin: -18px 0 !important; }
+    .play-area-4p { width: clamp(190px,54vw,235px) !important; height: clamp(190px,54vw,235px) !important; top: 43% !important; & .card { width: clamp(62px,16.5vw,74px) !important; height: calc(clamp(62px,16.5vw,74px)*1.55) !important; } }
 
-    .opciones-inicio h2 {
-        font-size: 1.4rem !important;
-        margin-bottom: 5px !important;
-    }
+    .glass { padding: 10px; min-width: unset; }
+    #mini-marcador { top: 6px !important; padding: 6px 14px !important; font-size: .85rem !important; transform: translateX(-50%) translateY(-20px) scale(.85) !important; &.show-score { transform: translateX(-50%) translateY(0) scale(.95) !important; } }
+    #ayudante-puntos { top: 50px !important; right: 8px !important; padding: 8px 12px !important; font-size: .88rem !important; }
+    #game-feed { top: 50px !important; left: 5px !important; width: 150px !important; max-height: 72px !important; transform: scale(.8); transform-origin: left top; }
+    .feed-msg { padding: 6px 9px; font-size: .82rem; }
+    .chat-drawer { right: 8px; left: 8px; top: auto; bottom: 10px; width: auto; height: 62vh; max-height: 460px; }
 
-    /* Mano del Oponente (1v1 Arriba): En abanico realista y más chica por perspectiva de lejanía */
-    .opponent-hand {
-        position: absolute !important;
-        top: 42px !important;
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        width: auto;
-        display: flex !important;
-        gap: 0 !important;
-        z-index: 10;
+    #actions-panel { top: auto !important; bottom: calc(16px + env(safe-area-inset-bottom,0px)) !important; left: 50% !important; right: auto !important; transform: translateX(-50%) !important; width: calc(100vw - 24px) !important; max-width: 390px !important; min-height: 52px !important; border-radius: 16px !important; background: rgba(6,20,12,.95) !important; border: 1px solid var(--g4) !important; padding: 7px 10px !important; box-sizing: border-box !important; position: fixed !important;
+        & > p { display: none !important; }
+        & > div { display: flex !important; flex-direction: row !important; gap: 8px !important; width: 100%; }
     }
+    .btn-action { padding: 12px 6px !important; font-size: .95rem !important; margin: 0 !important; flex: 1; border-radius: 10px !important; }
 
-    .opponent-hand .card {
-        width: clamp(64px, 16.5vw, 74px) !important;
-        height: calc(clamp(64px, 16.5vw, 74px) * 1.55) !important;
-        box-shadow: 0 5px 14px rgba(0,0,0,0.65);
-        margin: 0 -12px !important;
-        transform-origin: 50% -10% !important;
-    }
-
-    /* Mazo y Muestra: Menor tamaño por perspectiva y ubicados en los laterales sin solapar mesa ni manos */
-    .deck-area {
-        position: absolute !important;
-        z-index: 2500 !important;
-        pointer-events: none !important;
-    }
-
-    .deck-area .card {
-        width: clamp(62px, 16vw, 72px) !important;
-        height: calc(clamp(62px, 16vw, 72px) * 1.55) !important;
-    }
-
-    .deck-seat-0, .deck-mi-derecha {
-        bottom: auto !important;
-        top: 54% !important;
-        right: 10px !important;
-        left: auto !important;
-        transform: translateY(-50%) !important;
-    }
-
-    .deck-seat-1 {
-        bottom: auto !important;
-        top: 34% !important;
-        right: 10px !important;
-        left: auto !important;
-        transform: translateY(-50%) !important;
-    }
-
-    .deck-seat-2, .deck-su-derecha {
-        bottom: auto !important;
-        top: 30% !important;
-        left: 10px !important;
-        right: auto !important;
-        transform: translateY(-50%) !important;
-    }
-
-    .deck-seat-3 {
-        bottom: auto !important;
-        top: 50% !important;
-        left: 10px !important;
-        right: auto !important;
-        transform: translateY(-50%) !important;
-    }
-
-    /* Mazo en 4P para Móvil: Elevado sobre la mano del jugador para no solapar nunca sus cartas */
-    .deck-4p.deck-seat-0 {
-        top: auto !important;
-        bottom: calc(130px + var(--card-height, 155px) + 12px) !important;
-        right: 18px !important;
-        left: auto !important;
-        transform: none !important;
-    }
-
-    .deck-4p.deck-seat-1 {
-        top: 15% !important;
-        bottom: auto !important;
-        right: 14% !important;
-        left: auto !important;
-        transform: none !important;
-    }
-
-    .deck-4p.deck-seat-2 {
-        top: 15% !important;
-        bottom: auto !important;
-        left: 14% !important;
-        right: auto !important;
-        transform: none !important;
-    }
-
-    .deck-4p.deck-seat-3 {
-        top: auto !important;
-        bottom: calc(130px + var(--card-height, 155px) + 12px) !important;
-        left: 18px !important;
-        right: auto !important;
-        transform: none !important;
-    }
-
-    /* La muestra queda más arriba para verse claramente, con el mazo encima y manteniendo su ángulo realista */
-    .deck-seat-0 .card-muestra,
-    .deck-seat-1 .card-muestra,
-    .deck-mi-derecha .card-muestra {
-        left: -30px !important;
-        top: -26px !important;
-        --fan-transform: rotate(-22deg);
-        transform: rotate(-22deg) !important;
-    }
-
-    .deck-seat-2 .card-muestra,
-    .deck-seat-3 .card-muestra,
-    .deck-su-derecha .card-muestra {
-        left: 30px !important;
-        top: -26px !important;
-        --fan-transform: rotate(22deg);
-        transform: rotate(22deg) !important;
-    }
-
-    /* Área central de juego (Cartas tiradas en la mesa): Más pequeñas que la mano del jugador por perspectiva */
-    .play-area {
-        position: absolute !important;
-        top: 42% !important;
-        left: 50% !important;
-        transform: translate(-50%, -50%) !important;
-        display: flex !important;
-        flex-direction: row !important;
-        justify-content: center !important;
-        align-items: center !important;
-        gap: clamp(10px, 3vw, 18px) !important;
-        z-index: 3000 !important;
-        width: auto !important;
-        max-width: 62vw !important;
-        pointer-events: none;
-    }
-
-    .play-area .card {
-        width: clamp(72px, 19vw, 84px) !important;
-        height: calc(clamp(72px, 19vw, 84px) * 1.55) !important;
-        box-shadow: 0 8px 22px rgba(0,0,0,0.7) !important;
-    }
-
-    #mesa-oponente {
-        transform: translateY(-8px) scale(0.95) rotate(-3deg) !important;
-    }
-
-    #mesa-jugador {
-        transform: translateY(8px) rotate(2deg) !important;
-    }
-
-    /* Mano del Jugador (Abajo): Elevadas más arriba para no quedar debajo de los botones de Envido, Truco y Mazo */
-    .player-hand {
-        position: absolute !important;
-        bottom: calc(130px + env(safe-area-inset-bottom, 0px)) !important; 
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-        padding: 0 18px !important;
-        width: auto !important;
-        max-width: 88vw !important;
-        display: flex !important;
-        justify-content: center !important;
-        align-items: flex-end !important;
-        gap: 0 !important;
-        z-index: 5000 !important;
-        margin: 0 !important;
-        box-sizing: border-box !important;
-    }
-
-    .player-hand .card {
-        width: clamp(96px, 25.5vw, 110px) !important;
-        height: calc(clamp(96px, 25.5vw, 110px) * 1.55) !important;
-        min-height: 148px !important;
-        border-radius: 9px !important;
-        box-shadow: 0 10px 28px rgba(0,0,0,0.7) !important;
-        transition: transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.18s ease !important;
-        touch-action: none !important;
-        margin: 0 -16px !important;
-    }
-
-    .player-hand .card:not(.is-dragging):active {
-        transform: translateY(-22px) scale(1.06) !important;
-        box-shadow: 0 16px 35px rgba(0,0,0,0.85) !important;
-    }
-
-    /* Etiqueta PIEZA en móvil: En el borde superior para no colisionar con botones inferiores */
-    .pieza-label-pixel {
-        top: -10px !important;
-        bottom: auto !important;
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-        font-size: 0.62rem !important;
-        padding: 2px 6px !important;
-        border-radius: 4px !important;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.7) !important;
-    }
-
-    /* Modo 4 Jugadores (2v2) en Celulares */
-    .partner-hand {
-        top: 40px !important;
-        transform: translateX(-50%) !important;
-        gap: 0 !important;
-    }
-
-    .partner-hand .card {
-        width: clamp(54px, 14.5vw, 64px) !important;
-        height: calc(clamp(54px, 14.5vw, 64px) * 1.55) !important;
-        margin: 0 -11px !important;
-    }
-
-    .rival-left-hand {
-        left: 6px !important;
-        top: 39% !important;
-        transform: translateY(-50%) !important;
-        gap: 0px !important;
-    }
-
-    .rival-left-hand .card {
-        width: clamp(46px, 12.5vw, 56px) !important;
-        height: calc(clamp(46px, 12.5vw, 56px) * 1.55) !important;
-        margin: -18px 0 !important;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.6);
-    }
-
-    .rival-right-hand {
-        right: 6px !important;
-        top: 39% !important;
-        transform: translateY(-50%) !important;
-        gap: 0px !important;
-    }
-
-    .rival-right-hand .card {
-        width: clamp(46px, 12.5vw, 56px) !important;
-        height: calc(clamp(46px, 12.5vw, 56px) * 1.55) !important;
-        margin: -18px 0 !important;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.6);
-    }
-
-    .play-area-4p {
-        width: clamp(190px, 54vw, 235px) !important;
-        height: clamp(190px, 54vw, 235px) !important;
-        top: 43% !important;
-    }
-
-    .play-area-4p .card {
-        width: clamp(62px, 16.5vw, 74px) !important;
-        height: calc(clamp(62px, 16.5vw, 74px) * 1.55) !important;
-        box-shadow: 0 6px 18px rgba(0,0,0,0.7) !important;
-    }
-
-    /* Paneles Glass */
-    .glass {
-        padding: 10px;
-        min-width: unset;
-    }
-    
-    /* Panel de Chat en celular */
-    #chat-container {
-        bottom: 180px !important;
-        left: 8px !important;
-        transform: scale(0.8);
-        transform-origin: bottom left;
-        width: 220px !important;
-        z-index: 6000;
-    }
-
-    /* Marcador Flotante Superior para Celular */
-    #mini-marcador {
-        top: 6px !important;
-        padding: 6px 14px !important;
-        font-size: 0.85rem !important;
-        transform: translateX(-50%) translateY(-20px) scale(0.85) !important;
-    }
-    
-    #mini-marcador.show-score {
-        transform: translateX(-50%) translateY(0) scale(0.95) !important;
-    }
-
-    /* Ayudante de puntos flotante */
-    #ayudante-puntos {
-        top: 50px !important;
-        right: 8px !important;
-        padding: 8px 12px !important;
-        font-size: 0.88rem !important;
-    }
-
-    /* Panel Tus Voces: Barra táctil flotante, elevada y ergonómica */
-    #actions-panel {
-        top: auto !important;
-        bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;
-        left: 50% !important;
-        right: auto !important;
-        transform: translateX(-50%) !important;
-        width: calc(100vw - 24px) !important;
-        max-width: 390px !important;
-        min-height: 52px !important;
-        border-radius: 16px !important;
-        background: rgba(6, 20, 12, 0.95) !important;
-        backdrop-filter: blur(16px) !important;
-        -webkit-backdrop-filter: blur(16px) !important;
-        border: 1px solid rgba(241, 196, 15, 0.35) !important;
-        box-shadow: 0 8px 32px rgba(0,0,0,0.85), 0 0 15px rgba(241,196,15,0.18) !important;
-        padding: 7px 10px !important;
-        box-sizing: border-box !important;
-        z-index: 10000 !important;
-        position: fixed !important;
-    }
-    
-    #actions-panel > p {
-        display: none !important;
-    }
-    
-    #actions-panel > div {
-        display: flex !important;
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
-        justify-content: center !important;
-        align-items: center !important;
-        gap: 8px !important;
-        width: 100%;
-    }
-
-    .btn-action {
-        padding: 12px 6px !important;
-        font-size: 0.95rem !important;
-        font-weight: 800 !important;
-        margin: 0 !important;
-        flex: 1;
-        border-radius: 10px !important;
-    }
-
-    /* Ajuste fino para celulares compactos o de poca altura (ej. iPhone SE) */
     @media (max-height: 700px) {
-        .opponent-hand {
-            top: 38px !important;
-        }
-        .deck-area .card {
-            width: 54px !important;
-            height: 84px !important;
-        }
-        .deck-seat-2, .deck-su-derecha {
-            top: 33% !important;
-            left: 8px !important;
-            transform: translateY(-50%) !important;
-        }
-        .deck-seat-0, .deck-mi-derecha {
-            top: 53% !important;
-            right: 8px !important;
-            transform: translateY(-50%) !important;
-        }
-        .deck-seat-1 {
-            top: 34% !important;
-            right: 8px !important;
-            transform: translateY(-50%) !important;
-        }
-        .deck-seat-3 {
-            top: 50% !important;
-            left: 8px !important;
-            transform: translateY(-50%) !important;
-        }
-        .deck-seat-0 .card-muestra,
-        .deck-seat-1 .card-muestra,
-        .deck-mi-derecha .card-muestra {
-            left: -26px !important;
-            top: -22px !important;
-            transform: rotate(-22deg) !important;
-        }
-        .deck-seat-2 .card-muestra,
-        .deck-seat-3 .card-muestra,
-        .deck-su-derecha .card-muestra {
-            left: 26px !important;
-            top: -22px !important;
-            transform: rotate(22deg) !important;
-        }
-        .player-hand {
-            bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
-        }
-        .player-hand .card {
-            width: clamp(92px, 24.5vw, 102px) !important;
-            height: calc(clamp(92px, 24.5vw, 102px) * 1.55) !important;
-            min-height: 142px !important;
-            margin: 0 -16px !important;
-        }
-        .play-area {
-            top: 41% !important;
-        }
-        .play-area .card {
-            width: clamp(66px, 18vw, 76px) !important;
-            height: calc(clamp(66px, 18vw, 76px) * 1.55) !important;
-        }
-        #actions-panel {
-            bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
-            padding: 5px 8px !important;
-        }
-        .btn-action {
-            padding: 9px 4px !important;
-            font-size: 0.88rem !important;
-        }
-    }
-
-    /* Botón de señas en esquina */
-    #btn-senas {
-        padding: 6px 12px !important;
-        font-size: 0.8rem !important;
-    }
-
-    /* Panel Puntos y Manos Lateral */
-    .ui-panel:not(#actions-panel) {
-        position: absolute !important;
-        top: 65px !important;
-        right: 0 !important;
-        left: auto !important;
-        transform: scale(0.7);
-        transform-origin: right top;
-        z-index: 100;
-        pointer-events: none;
-        min-width: unset;
-        width: 220px;
-        z-index: 9000;
-    }
-    
-    .ui-panel:not(#actions-panel) h2 {
-        display: none;
+        .opponent-hand { top: 38px !important; }
+        .deck-area .card { width: 54px !important; height: 84px !important; }
+        .deck-seat-2, .deck-su-derecha { top: 33% !important; left: 8px !important; }
+        .deck-seat-0, .deck-mi-derecha { top: 53% !important; right: 8px !important; }
+        .deck-seat-1 { top: 34% !important; right: 8px !important; }
+        .deck-seat-3 { top: 50% !important; left: 8px !important; }
+        :is(.deck-seat-0,.deck-seat-1,.deck-mi-derecha) .card-muestra { left: -26px !important; top: -22px !important; }
+        :is(.deck-seat-2,.deck-seat-3,.deck-su-derecha) .card-muestra { left: 26px !important; top: -22px !important; }
+        .player-hand { bottom: calc(108px + env(safe-area-inset-bottom,0px)) !important; & .card { width: clamp(92px,24.5vw,102px) !important; height: calc(clamp(92px,24.5vw,102px)*1.55) !important; min-height: 142px !important; margin: 0 -16px !important; } }
+        .play-area { top: 41% !important; & .card { width: clamp(66px,18vw,76px) !important; height: calc(clamp(66px,18vw,76px)*1.55) !important; } }
+        #actions-panel { bottom: calc(10px + env(safe-area-inset-bottom,0px)) !important; padding: 5px 8px !important; }
+        .btn-action { padding: 9px 4px !important; font-size: .88rem !important; }
     }
 }
 
-/* --- FEED DE JUGADAS --- */
-#game-feed {
-    position: absolute; 
-    top: 100px; 
-    left: 30px; 
-    width: 240px; 
-    max-height: 45vh; 
-    overflow-y: hidden; 
-    display: flex; 
-    flex-direction: column; 
-    gap: 10px; 
-    pointer-events: none; 
-    z-index: 10;
-}
-
-.feed-msg {
-    background: rgba(0, 0, 0, 0.75);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    border-left: 5px solid var(--gold);
-    padding: 12px 18px;
-    border-radius: 4px 15px 15px 4px;
-    font-size: 0.95rem;
-    color: #fff;
-    animation: slideInLeft 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-    box-shadow: 0 6px 15px rgba(0,0,0,0.4);
-    opacity: 0;
-    transition: all 0.5s;
-    font-weight: 500;
-    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
-}
-
-.feed-msg.rival {
-    border-left-color: #e74c3c;
-    background: rgba(192, 57, 43, 0.25);
-}
-
-.feed-msg.propio {
-    border-left-color: #3498db;
-    background: rgba(52, 152, 219, 0.25);
-}
-
-.feed-msg.sistema {
-    border-left-color: #1abc9c;
-    font-style: italic;
-}
-
-@keyframes slideInLeft {
-    from { transform: translateX(-40px); opacity: 0; }
-    to { transform: translateX(0); opacity: 1; }
-}
-
-@media (max-width: 768px) {
-    #game-feed {
-        top: 50px !important;
-        left: 5px !important;
-        width: 150px !important;
-        max-height: 72px !important;
-        overflow: hidden !important;
-        transform: scale(0.8);
-        transform-origin: left top;
-    }
-    
-    .feed-msg {
-        padding: 6px 9px;
-        font-size: 0.82rem;
-    }
-}
-/* --- LOBBY MULTIJUGADOR --- */
-#lobby-espera {
-    display: none;
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 10005;
-    text-align: center;
-    flex-direction: column;
-    gap: 30px;
-    min-width: 320px;
-    padding: 40px;
-    animation: fadeIn 0.3s ease-out;
-}
-
-#lobby-codigo {
-    font-size: 3.5rem;
-    font-weight: 800;
-    color: var(--gold);
-    letter-spacing: 8px;
-    text-shadow: 0 0 20px rgba(241, 196, 15, 0.4);
-    margin: 10px 0;
-}
-
-@keyframes fadeIn {
-    from { opacity: 0; transform: translate(-50%, -45%); }
-    to { opacity: 1; transform: translate(-50%, -50%); }
-}
-
-.loader {
-    border: 4px solid rgba(255,255,255,0.05);
-    border-left: 4px solid var(--gold);
-    border-radius: 50%;
-    width: 50px;
-    height: 50px;
-    animation: spin 1s cubic-bezier(0.5, 0, 0.5, 1) infinite;
-    margin: 10px auto;
-    filter: drop-shadow(0 0 10px var(--gold));
-}
-
-@keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-}
-
-/* Scrollbar personalizada para la lista de salas */
-#lista-salas-publicas::-webkit-scrollbar {
-    width: 6px;
-}
-#lista-salas-publicas::-webkit-scrollbar-track {
-    background: rgba(0,0,0,0.1);
-}
-#lista-salas-publicas::-webkit-scrollbar-thumb {
-    background: var(--gold);
-    border-radius: 10px;
-}
-
-/* Lógica de Visibilidad Dinámica para Decisiones */
-.modal-active .player-hand,
-.modal-active .play-area,
-.modal-active .deck-area,
-.modal-active #mini-marcador,
-.modal-active #ayudante-puntos,
-.modal-active #toggle-puntos-btn {
-    z-index: 26000 !important;
-}
-
-/* Pulso dorado en la muestra cuando hay un modal activo (llama la atención) */
-.modal-active .card-muestra {
-    animation: muestra-pulse 1.5s ease-in-out infinite !important;
-    box-shadow: 0 0 0 3px var(--gold), 0 5px 20px rgba(241,196,15,0.6) !important;
-}
-
-@keyframes muestra-pulse {
-    0%, 100% { box-shadow: 0 0 0 2px var(--gold), 0 5px 15px rgba(241,196,15,0.4); }
-    50% { box-shadow: 0 0 0 5px var(--gold), 0 8px 25px rgba(241,196,15,0.8); }
-}
-
-/* Widget de contexto dentro del modal: ajustes responsive */
-#modal-game-context {
-    font-family: 'Outfit', sans-serif;
-}
-@media (max-width: 400px) {
-    #modal-game-context {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 8px;
-    }
-}
-
-/* --- ESTILOS DE SINCRONIZACIÓN Y RED --- */
-.loader-small {
-    border: 3px solid rgba(255,255,255,0.1);
-    border-left: 3px solid var(--gold);
-    border-radius: 50%;
-    width: 25px;
-    height: 25px;
-    animation: spin 0.8s linear infinite;
-}
-
-/* Estado de UI bloqueado por sincronización */
-.sync-locked {
-    pointer-events: none !important;
-    opacity: 0.6 !important;
-    filter: grayscale(50%) blur(1px) !important;
-    transition: all 0.3s ease;
-}
-
-#overlay-sync {
-    transition: opacity 0.3s ease;
-}
-
-.hidden {
-    display: none !important;
-}
-
-/* =========================================================================
-   💬 SISTEMA DE CHAT EN VIVO, REACCIONES RÁPIDAS Y VOZ WEBRTC
-   ========================================================================= */
-
-/* Botón Flotante Principal de Chat y Voz */
-.floating-chat-trigger {
-    position: fixed;
-    bottom: 24px;
-    left: 24px;
-    z-index: 10010;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 18px;
-    border-radius: 999px;
-    background: linear-gradient(135deg, rgba(16, 40, 28, 0.94), rgba(10, 26, 18, 0.96));
-    border: 1.5px solid rgba(241, 196, 15, 0.55);
-    color: #fff;
-    font-family: 'Outfit', sans-serif;
-    font-size: 0.92rem;
-    font-weight: 700;
-    cursor: pointer;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 15px rgba(241, 196, 15, 0.15);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.floating-chat-trigger:hover {
-    transform: translateY(-2px) scale(1.03);
-    border-color: var(--gold);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.75), 0 0 20px rgba(241, 196, 15, 0.35);
-}
-
-.floating-chat-trigger.chat-open {
-    background: rgba(241, 196, 15, 0.22);
-    border-color: var(--gold);
-    color: var(--gold);
-}
-
-.floating-chat-icon {
-    font-size: 1.15rem;
-    line-height: 1;
-}
-
-/* Punto Indicador de Estado de 3 Colores */
-.chat-status-dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    display: inline-block;
-    border: 2px solid #0d1f16;
-    transition: background-color 0.25s ease, box-shadow 0.25s ease;
-    flex-shrink: 0;
-}
-
-/* 🟢 Verde: Listo para interactuar */
-.chat-status-dot.dot-verde {
-    background-color: #2ecc71;
-    box-shadow: 0 0 8px rgba(46, 204, 113, 0.8);
-}
-
-/* 🟡 Amarillo: Mensajes nuevos sin leer */
-.chat-status-dot.dot-amarillo {
-    background-color: #f1c40f;
-    box-shadow: 0 0 12px rgba(241, 196, 15, 0.95);
-    animation: dotYellowPulse 1.1s infinite alternate ease-in-out;
-}
-
-/* 🔴 Rojo: Llamada de voz activa */
-.chat-status-dot.dot-rojo {
-    background-color: #e74c3c;
-    box-shadow: 0 0 12px rgba(231, 76, 60, 0.95);
-    animation: dotRedPulse 1s infinite alternate ease-in-out;
-}
-
-@keyframes dotYellowPulse {
-    from { transform: scale(1); box-shadow: 0 0 6px rgba(241, 196, 15, 0.7); }
-    to { transform: scale(1.25); box-shadow: 0 0 14px rgba(241, 196, 15, 1); }
-}
-
-@keyframes dotRedPulse {
-    from { transform: scale(1); box-shadow: 0 0 6px rgba(231, 76, 60, 0.7); }
-    to { transform: scale(1.25); box-shadow: 0 0 14px rgba(231, 76, 60, 1); }
-}
-
-.chat-unread-badge {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    background: #f1c40f;
-    color: #111;
-    font-size: 0.68rem;
-    font-weight: 800;
-    min-width: 19px;
-    height: 19px;
-    border-radius: 999px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 5px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
-    border: 1.5px solid #0d1f16;
-}
-
-.voice-active-dot {
-    font-size: 0.75rem;
-    animation: dotRedPulse 1s infinite alternate;
-}
-
-/* Cajón Lateral de Chat y Voz */
-.chat-drawer {
-    position: fixed !important;
-    right: 16px;
-    top: 64px;
-    bottom: 20px;
-    width: 335px;
-    max-width: calc(100vw - 24px);
-    z-index: 25050 !important;
-    display: flex;
-    flex-direction: column;
-    border-radius: 18px;
-    background: rgba(11, 25, 18, 0.96);
-    border: 1px solid rgba(241, 196, 15, 0.4);
-    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.85);
-    overflow: hidden;
-    padding: 0 !important;
-    min-width: unset !important;
-    animation: chatSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes chatSlideIn {
-    from { opacity: 0; transform: translateX(24px) scale(0.98); }
-    to { opacity: 1; transform: translateX(0) scale(1); }
-}
-
-.chat-drawer-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 15px;
-    background: rgba(0, 0, 0, 0.4);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.chat-header-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 700;
-    font-size: 0.95rem;
-    color: var(--gold);
-}
-
-.chat-room-badge {
-    font-size: 0.65rem;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: rgba(46, 204, 113, 0.18);
-    color: #2ecc71;
-    border: 1px solid rgba(46, 204, 113, 0.35);
-    letter-spacing: 0.05em;
-}
-
-.btn-icon-small {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    color: #ccc;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.85rem;
-    transition: all 0.18s ease;
-}
-
-.btn-icon-small:hover {
-    background: rgba(231, 76, 60, 0.25);
-    color: #fff;
-    border-color: rgba(231, 76, 60, 0.5);
-}
-
-/* Pestañas de Navegación del Cajón de Chat (Mensajes / Historial de Mano) */
-.chat-tabs-bar {
-    display: flex;
-    background: rgba(0, 0, 0, 0.45);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 6px 10px;
-    gap: 8px;
-}
-
-.chat-tab-btn {
-    flex: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: transparent;
-    color: #aaa;
-    font-size: 0.82rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.chat-tab-btn:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
-}
-
-.chat-tab-btn.active {
-    color: #fff;
-    background: rgba(212, 175, 55, 0.22);
-    border-color: rgba(212, 175, 55, 0.5);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-}
-
-.history-count-badge {
-    background: var(--gold);
-    color: #000;
-    font-size: 0.65rem;
-    font-weight: 800;
-    padding: 1px 6px;
-    border-radius: 10px;
-    line-height: 1.1;
-}
-
-/* Contenedor de Historial de la Mano Actual */
-.chat-history-container {
-    flex: 1;
-    overflow-y: auto;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-height: 0;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(212, 175, 55, 0.3) transparent;
-}
-
-.chat-history-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    font-size: 0.83rem;
-    animation: fadeInHistory 0.22s ease-out;
-}
-
-@keyframes fadeInHistory {
-    from { opacity: 0; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
-}
-
-.chat-history-item.tipo-carta {
-    border-left: 3px solid #3498db;
-}
-
-.chat-history-item.tipo-canto {
-    border-left: 3px solid #f1c40f;
-    background: rgba(241, 196, 15, 0.07);
-}
-
-.chat-history-item.tipo-baza {
-    border-left: 3px solid #2ecc71;
-}
-
-.chat-history-item.tipo-muestra {
-    border-left: 3px solid #e67e22;
-    background: rgba(230, 126, 34, 0.08);
-}
-
-.chat-history-item.tipo-ronda {
-    border-left: 3px solid #9b59b6;
-    background: rgba(155, 89, 182, 0.08);
-}
-
-.chat-history-icon {
-    font-size: 1.1rem;
-    line-height: 1;
-    flex-shrink: 0;
-    margin-top: 1px;
-}
-
-.chat-history-body {
-    flex: 1;
-    min-width: 0;
-}
-
-.chat-history-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    margin-bottom: 2px;
-}
-
-.chat-history-autor {
-    font-weight: 700;
-    font-size: 0.78rem;
-    color: #e0e0e0;
-}
-
-.chat-history-autor.autor-yo {
-    color: var(--gold);
-}
-
-.chat-history-autor.autor-rival {
-    color: #e74c3c;
-}
-
-.chat-history-autor.autor-companero {
-    color: #1abc9c;
-}
-
-.chat-history-time {
-    font-size: 0.65rem;
-    color: #777;
-}
-
-.chat-history-text {
-    color: #ddd;
-    line-height: 1.35;
-    word-break: break-word;
-}
-
-/* Barra de Llamada de Voz WebRTC */
-.voice-call-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px;
-    background: linear-gradient(135deg, rgba(20, 48, 34, 0.9), rgba(10, 25, 18, 0.95));
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    transition: background 0.25s ease;
-}
-
-.voice-call-bar.in-call {
-    background: linear-gradient(135deg, rgba(22, 74, 48, 0.92), rgba(12, 38, 25, 0.96));
-    border-bottom-color: rgba(46, 204, 113, 0.45);
-}
-
-.voice-call-info {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-}
-
-.voice-status-icon {
-    font-size: 1.2rem;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.08);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.voice-call-bar.in-call .voice-status-icon {
-    background: rgba(46, 204, 113, 0.22);
-    box-shadow: 0 0 12px rgba(46, 204, 113, 0.4);
-}
-
-.voice-status-texts {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-    flex: 1;
-}
-
-.voice-status-label {
-    font-size: 0.76rem;
-    font-weight: 700;
-    color: #e2e8f0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.voice-users-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-.voice-user-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.35);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    font-size: 0.67rem;
-    color: #cbd5e1;
-    transition: all 0.15s ease;
-}
-
-.voice-user-chip.is-speaking {
-    border-color: #2ecc71;
-    background: rgba(46, 204, 113, 0.2);
-    color: #fff;
-    box-shadow: 0 0 8px rgba(46, 204, 113, 0.4);
-}
-
-.voice-user-chip.is-muted {
-    opacity: 0.65;
-}
-
-.voice-speaking-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #64748b;
-}
-
-.voice-user-chip.is-speaking .voice-speaking-dot {
-    background: #2ecc71;
-    box-shadow: 0 0 6px #2ecc71;
-}
-
-.voice-call-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-}
-
-.btn-voice-action {
-    width: 100%;
-    padding: 7px 12px;
-    border-radius: 9px;
-    border: 1px solid rgba(46, 204, 113, 0.5);
-    background: linear-gradient(135deg, rgba(46, 204, 113, 0.22), rgba(39, 174, 96, 0.14));
-    color: #2ecc71;
-    font-family: inherit;
-    font-size: 0.78rem;
-    font-weight: 700;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    transition: all 0.18s ease;
-}
-
-.btn-voice-action:hover {
-    background: linear-gradient(135deg, #2ecc71, #27ae60);
-    color: #091810;
-    box-shadow: 0 4px 12px rgba(46, 204, 113, 0.35);
-}
-
-.voice-active-controls {
-    display: flex;
-    width: 100%;
-    gap: 6px;
-}
-
-.btn-voice-icon {
-    flex: 1;
-    padding: 6px 0;
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-    font-size: 0.95rem;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.18s ease;
-}
-
-.btn-voice-icon:hover {
-    background: rgba(255, 255, 255, 0.16);
-}
-
-.btn-voice-icon.is-muted,
-.btn-voice-icon.is-deafened {
-    background: rgba(243, 156, 18, 0.25);
-    border-color: #f39c12;
-    color: #f1c40f;
-}
-
-.btn-voice-hangup {
-    background: rgba(231, 76, 60, 0.25);
-    border-color: rgba(231, 76, 60, 0.55);
-}
-
-.btn-voice-hangup:hover {
-    background: #e74c3c;
-    color: #fff;
-}
-
-/* Contenedor de Mensajes */
-.chat-messages-container {
-    flex: 1;
-    overflow-y: auto;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    scroll-behavior: smooth;
-}
-
-.chat-empty-state {
-    margin: auto;
-    text-align: center;
-    color: #94a3b8;
-    font-size: 0.82rem;
-    padding: 20px 14px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-}
-
-.chat-empty-state span {
-    font-size: 2rem;
-    opacity: 0.8;
-}
-
-.chat-msg-bubble {
-    max-width: 85%;
-    padding: 8px 12px;
-    border-radius: 14px;
-    font-size: 0.85rem;
-    line-height: 1.35;
-    word-wrap: break-word;
-    position: relative;
-    animation: msgFadeIn 0.18s ease-out;
-}
-
-@keyframes msgFadeIn {
-    from { opacity: 0; transform: translateY(6px); }
-    to { opacity: 1; transform: translateY(0); }
-}
-
-.chat-msg-bubble.msg-own {
-    align-self: flex-end;
-    background: linear-gradient(135deg, rgba(241, 196, 15, 0.24), rgba(243, 156, 18, 0.15));
-    border: 1px solid rgba(241, 196, 15, 0.45);
-    color: #fff;
-    border-bottom-right-radius: 4px;
-}
-
-.chat-msg-bubble.msg-remote {
-    align-self: flex-start;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    color: #f1f5f9;
-    border-bottom-left-radius: 4px;
-}
-
-.chat-msg-bubble.msg-reaction {
-    font-size: 0.95rem;
-    font-weight: 700;
-}
-
-.chat-msg-meta {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.65rem;
-    margin-bottom: 3px;
-    opacity: 0.8;
-}
-
-.chat-msg-author {
-    font-weight: 700;
-    color: var(--gold);
-}
-
-.chat-msg-bubble.msg-own .chat-msg-author {
-    color: #fde047;
-}
-
-.chat-msg-time {
-    font-size: 0.6rem;
-    color: #94a3b8;
-}
-
-.chat-system-notice {
-    align-self: center;
-    font-size: 0.72rem;
-    color: #94a3b8;
-    background: rgba(255, 255, 255, 0.05);
-    padding: 4px 10px;
-    border-radius: 999px;
-    text-align: center;
-    margin: 2px 0;
-}
-
-.chat-typing-indicator {
-    align-self: flex-start;
-    font-size: 0.72rem;
-    font-style: italic;
-    color: #2ecc71;
-    background: rgba(46, 204, 113, 0.1);
-    border: 1px solid rgba(46, 204, 113, 0.25);
-    padding: 4px 10px;
-    border-radius: 12px;
-    animation: msgFadeIn 0.2s ease-out;
-}
-
-/* Barra de Reacciones Rápidas */
-.chat-quick-reactions {
-    display: flex;
-    gap: 6px;
-    padding: 8px 10px;
-    overflow-x: auto;
-    background: rgba(0, 0, 0, 0.3);
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    scrollbar-width: thin;
-}
-
-.quick-reaction-btn {
-    flex: 0 0 auto;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    color: #f8fafc;
-    border-radius: 999px;
-    padding: 5px 10px;
-    font-family: inherit;
-    font-size: 0.74rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-}
-
-.quick-reaction-btn:hover {
-    background: rgba(241, 196, 15, 0.22);
-    border-color: var(--gold);
-    transform: translateY(-1px);
-}
-
-.quick-reaction-btn:active {
-    transform: scale(0.95);
-}
-
-/* Formulario de Entrada de Chat */
-.chat-input-form {
-    display: flex;
-    gap: 6px;
-    padding: 10px;
-    background: rgba(0, 0, 0, 0.45);
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.chat-text-input {
-    flex: 1;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    padding: 8px 14px;
-    color: #fff;
-    font-family: inherit;
-    font-size: 0.84rem;
-    outline: none;
-    transition: border-color 0.2s;
-}
-
-.chat-text-input:focus {
-    border-color: var(--gold);
-    background: rgba(255, 255, 255, 0.12);
-}
-
-.btn-chat-send {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    border: none;
-    background: linear-gradient(135deg, #f1c40f, #e67e22);
-    color: #111;
-    font-weight: 800;
-    font-size: 0.95rem;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: transform 0.15s ease, filter 0.15s ease;
-}
-
-.btn-chat-send:hover {
-    transform: scale(1.06);
-    filter: brightness(1.1);
-}
-
-/* Burbujas Flotantes sobre el Paño */
-.floating-speech-bubbles-container {
-    position: fixed;
-    top: 74px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 14000;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    pointer-events: none;
-    width: 90%;
-    max-width: 380px;
-}
-
-.speech-bubble-pop {
-    background: rgba(11, 25, 18, 0.95);
-    border: 1.5px solid var(--gold);
-    color: #fff;
-    padding: 7px 15px;
-    border-radius: 999px;
-    font-size: 0.84rem;
-    font-weight: 600;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-    animation: popBubbleInOut 3.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.speech-bubble-pop .pop-author {
-    color: var(--gold);
-    font-weight: 800;
-    white-space: nowrap;
-}
-
-@keyframes popBubbleInOut {
-    0% { opacity: 0; transform: translateY(-12px) scale(0.9); }
-    10% { opacity: 1; transform: translateY(0) scale(1); }
-    85% { opacity: 1; transform: translateY(0) scale(1); }
-    100% { opacity: 0; transform: translateY(-8px) scale(0.95); }
-}
-
-/* Adaptación Responsiva Mobile para el Chat */
-@media (max-width: 768px) {
-    /* En celular, el botón de chat ya está en la barra superior (#btn-chat-toggle),
-       por lo que ocultamos el botón flotante inferior para dejar 100% libre la mano del jugador */
-    .floating-chat-trigger {
-        display: none !important;
-    }
-
-    .chat-drawer {
-        right: 8px;
-        left: 8px;
-        top: auto;
-        bottom: 10px;
-        width: auto;
-        height: 62vh;
-        max-height: 460px;
-    }
-}
-
-.hidden,
-.chat-drawer.hidden,
-.floating-chat-trigger.hidden,
-#btn-chat-toggle.hidden {
-    display: none !important;
-}
+@media (max-width: 400px) { #modal-game-context { flex-direction: column; align-items: flex-start; gap: 8px; } }
+.hidden, .chat-drawer.hidden, .floating-chat-trigger.hidden, #btn-chat-toggle.hidden { display: none !important; }

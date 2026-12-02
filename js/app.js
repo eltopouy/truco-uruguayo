@@ -1,2189 +1,749 @@
-const PALS_SVG = {
-    'Oro': `<svg viewBox="0 0 100 100" class="suit-svg"><circle cx="50" cy="50" r="38" fill="#f1c40f" stroke="#d35400" stroke-width="4"/><circle cx="50" cy="50" r="22" fill="none" stroke="#d35400" stroke-width="3" stroke-dasharray="6,4"/><circle cx="50" cy="50" r="10" fill="#e67e22"/></svg>`,
-    'Copa': `<svg viewBox="0 0 100 100" class="suit-svg"><path d="M20,20 Q50,95 80,20 Z" fill="#e74c3c" stroke="#c0392b" stroke-width="3"/><rect x="42" y="65" width="16" height="28" fill="#c0392b" rx="2"/><path d="M25,92 Q50,82 75,92" fill="none" stroke="#c0392b" stroke-width="8" stroke-linecap="round"/></svg>`,
-    'Espada': `<svg viewBox="0 0 100 100" class="suit-svg"><path d="M50,2 L64,68 L36,68 Z" fill="#3498db" stroke="#2980b9" stroke-width="2"/><rect x="22" y="68" width="56" height="8" rx="4" fill="#2c3e50"/><rect x="42" y="76" width="16" height="20" rx="3" fill="#2980b9"/><circle cx="50" cy="94" r="5" fill="#2c3e50"/></svg>`,
-    'Basto': `<svg viewBox="0 0 100 100" class="suit-svg"><rect x="35" y="8" width="30" height="84" rx="15" fill="#2ecc71" stroke="#27ae60" stroke-width="4"/><path d="M35,25 L65,25 M35,50 L65,50 M35,75 L65,75" stroke="#208b49" stroke-width="5"/></svg>`
-};
-
+// js/app.js — Controlador de juego, render diferencial cero-alloc/cero-DOM y flujo 1v1 / 2v2 / Red
 const game = new GameStateManager();
 window.game = game;
 window.modoJuego = 'singleplayer';
-
-// Cargar preferencias guardadas del usuario
-function cargarConfig() {
-    try {
-        if (typeof localStorage === 'undefined') return;
-        const guardado = localStorage.getItem('truco_user_config');
-        if (guardado) {
-            const cfg = JSON.parse(guardado);
-            if (cfg.nombreJugador) game.config.nombreJugador = cfg.nombreJugador;
-            if (cfg.nombreOponente) game.config.nombreOponente = cfg.nombreOponente;
-            if (cfg.limitePuntos) game.config.limitePuntos = cfg.limitePuntos;
-            if (typeof cfg.sonido !== 'undefined' && window.audio && typeof window.audio.setMuted === 'function') {
-                window.audio.setMuted(!cfg.sonido);
-            }
-            if (typeof cfg.vibracion !== 'undefined') {
-                game.config.vibration = !!cfg.vibracion;
-            }
-            if (typeof cfg.mostrarAyuda !== 'undefined') {
-                game.config.mostrarAyuda = !!cfg.mostrarAyuda;
-            }
-        }
-    } catch(e) {}
-}
-cargarConfig();
-
-let lastJugadorPts = 0;
-let lastOponentePts = 0;
-
-let turnTimerInterval = null;
-let autoRepartirInterval = null;
-const TURN_TIME = 25; // 25 Segundos para jugar
-
-window.ocultarBotonRepartir = function() {
-    if (autoRepartirInterval) {
-        clearInterval(autoRepartirInterval);
-        autoRepartirInterval = null;
-    }
-    if (window._finDeRondaTimeout) {
-        clearTimeout(window._finDeRondaTimeout);
-        window._finDeRondaTimeout = null;
-    }
-    const btn = document.getElementById('btn-repartir');
-    if (btn) {
-        btn.style.display = 'none';
-    }
-};
-
-// Helper para que la IA parezca más humana al responder (espera entre 1.2 y 2.2 seg)
-const botDelay = () => new Promise(res => setTimeout(res, 1200 + Math.random() * 1000));
-window.isAwaitingStateSync = false; 
+window.isAwaitingStateSync = false;
 window.isWinnerAlertShowing = false;
+window.isAnimatingDeal = false;
+window.isResolvingTrick = false;
+window.florResuelta = false;
+window.syncTimeout = null;
 
-window.resetTimer = function() {
-    clearInterval(turnTimerInterval);
-    const container = document.getElementById('turn-timer-container');
-    const bar = document.getElementById('turn-timer-bar');
-    const secsEl = document.getElementById('turn-timer-seconds');
-    if(container) container.style.display = 'none';
-    if(bar) bar.style.width = '100%';
-    if(secsEl) { secsEl.style.display = 'none'; secsEl.innerText = `${TURN_TIME}s`; secsEl.style.color = 'rgba(255,255,255,0.7)'; }
+const TURN_TIME = 25;
+let lastJugadorPts = 0, lastOponentePts = 0, turnTimerInterval = null, autoRepartirInterval = null;
+const botDelay = () => new Promise(r => setTimeout(r, 1200 + Math.random() * 1000));
+const playAudio = (k) => { if (window.audio && typeof window.audio.play === 'function') window.audio.play(k); };
+const $ = (id) => document.getElementById(id);
+const setDisp = (id, d) => { const e = $(id); if (e) e.style.display = d; };
+const esRed = () => window.modoJuego === 'multiplayer';
+const miManoIni = () => (game.manoInicialJugador && game.manoInicialJugador.length) ? game.manoInicialJugador : game.manoJugador;
+const TOQUE_LABEL = { envido: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' };
+
+// Caché DOM + estado previo primitivo (0 asignaciones y 0 escrituras DOM en frames estables)
+let _dom = null, _syncLocked = null, _repHidden = false;
+const _pr = {
+    n: 0, ayu: -1, hLen: -1, h0: null, h1: null, h2: null, p0: false, p1: false, p2: false,
+    o1: -1, o2: -1, o3: -1, m0: null, m1: null, m2: null, m3: null, mAyu: -1,
+    dN: 0, dMano: -1, dMu: null, dAyu: -1,
+    iniLen: -1, ini0: null, ini1: null, ini2: null, calc: { puntos: 0, tieneFlor: false, tipo: '-' },
+    pJ: -1, pO: -1, lim: -1, nmJ: '', nmO: '',
+    tMi: null, tHLen: -1, tEnv: null, tFlor: null, tEst: '', tCant: '',
+    bLen: -1, b0: '', b1: '', b2: '',
+    aIni: null, aFin: null, aTer: null, nMi: null, nModo: '', nNom: ''
 };
-
-window.startTurnTimer = function(syncStartTime) {
-    window.resetTimer();
-    if (window.modoJuego !== 'multiplayer') return;
-    
-    // Solo si el juego está en curso y es turno del jugador
-    if (game.turno === 'jugador' && !game.rondaTerminada && game.partidoIniciado) {
-        const now = Date.now();
-        const startTime = syncStartTime || now;
-        
-        // Calcular tiempo restante basado en cuándo empezó el turno realmente
-        let elapsed = Math.floor((now - startTime) / 1000);
-        let timeLeft = TURN_TIME - elapsed;
-        
-        if (timeLeft <= 0) timeLeft = 0;
-
-        const container = document.getElementById('turn-timer-container');
-        const bar = document.getElementById('turn-timer-bar');
-        const secsEl = document.getElementById('turn-timer-seconds');
-        
-        if (container) container.style.display = 'block';
-        if (secsEl) {
-            secsEl.style.display = 'block';
-            secsEl.innerText = `${timeLeft}s`;
-            secsEl.style.color = timeLeft <= 5 ? 'rgba(231,76,60,0.95)' : 'rgba(255,255,255,0.7)';
-        }
-        if (bar) {
-            const percentage = (timeLeft / TURN_TIME) * 100;
-            bar.style.transition = 'none';
-            bar.style.width = `${percentage}%`;
-            
-            if (timeLeft > 0) {
-                setTimeout(() => {
-                    bar.style.transition = `width ${timeLeft}s linear`;
-                    bar.style.width = '0%';
-                }, 50);
-            }
-        }
-        
-        turnTimerInterval = setInterval(() => {
-            timeLeft--;
-            if (secsEl) {
-                secsEl.innerText = `${Math.max(0, timeLeft)}s`;
-                secsEl.style.color = timeLeft <= 5 ? 'rgba(231,76,60,0.95)' : 'rgba(255,255,255,0.7)';
-            }
-            if (timeLeft <= 0) {
-                window.resetTimer();
-                // Si llegamos a 0 y no hay un modal abierto (lo que frenaría la interacción)
-                if (document.getElementById('modal-custom').style.display !== 'block') {
-                    if (game.manoJugador.length > 0) {
-                        const rand = Math.floor(Math.random() * game.manoJugador.length);
-                        logJugada("⏳ Tiempo agotado. Se jugó una carta al azar.", "sistema");
-                        jugarUI(rand).catch(e => console.log(e));
-                    }
-                }
-            }
-        }, 1000);
-    }
-};
-
-window.mostrarMarcadorTemporal = function() {
-    const marcador = document.getElementById('mini-marcador');
-    if (!marcador) return;
-    if (marcador.dataset.manual === 'true') return;
-
-    marcador.classList.add('show-score');
-    
-    if (window.marcadorTimeout) clearTimeout(window.marcadorTimeout);
-    
-    window.marcadorTimeout = setTimeout(() => {
-        if (marcador.dataset.manual !== 'true') {
-            marcador.classList.remove('show-score');
-        }
-    }, 4500); // Muestra por 4.5 segundos antes de ocultarse
-};
-
-window.toggleMarcadorGlobal = function() {
-    const marcador = document.getElementById('mini-marcador');
-    const ayudante = document.getElementById('ayudante-puntos');
-    if (!marcador) return;
-    
-    if (marcador.dataset.manual === 'true') {
-        marcador.dataset.manual = 'false';
-        marcador.classList.remove('show-score');
-        if (ayudante) ayudante.style.display = 'none';
-    } else {
-        marcador.dataset.manual = 'true';
-        marcador.classList.add('show-score');
-        if (ayudante) ayudante.style.display = 'flex';
-    }
-};
-
-window.updateSyncUIState = function() {
-    const table = document.querySelector('.table');
-    if (!table) return;
-    if (window.isAwaitingStateSync && window.modoJuego === 'multiplayer') {
-        table.classList.add('sync-locked');
-    } else {
-        table.classList.remove('sync-locked');
-    }
-};
-
-// ============================================================
-// FUNCIÓN CENTRALIZADA DE FLOR (SINGLEPLAYER)
-// Se llama automáticamente al inicio de cada mano
-// ============================================================
-window.florResuelta = false; // Reset por ronda
-
-async function resolverFlorSingleplayer() {
-    if (window.modoJuego !== 'singleplayer') return;
-    if (game.envidoCantado || window.florResuelta) return;
-
-    // Verificar que todos los jugadores tengan cartas repartidas
-    const allHave3 = game.players && game.players.length >= 2 && game.players.every(p => p.hand && p.hand.length === 3);
-    if (!allHave3) return;
-
-    // Calcular Flor de cada jugador
-    const flores = game.players.map((p, idx) => {
-        const calc = game.calcularPuntosEnvidoFlor(p.initialHand && p.initialHand.length === 3 ? p.initialHand : p.hand);
-        return { seat: idx, team: p.team, name: p.name, tieneFlor: calc.tieneFlor, puntos: calc.puntos };
-    });
-
-    const jugadoresConFlor = flores.filter(f => f.tieneFlor);
-    if (jugadoresConFlor.length === 0) return; // Nadie tiene flor
-
-    window.florResuelta = true;
-    game.envidoCantado = true;
-
-    const floresTeam0 = jugadoresConFlor.filter(f => f.team === 0);
-    const floresTeam1 = jugadoresConFlor.filter(f => f.team === 1);
-
-    // CASO 1: Solo Team 0 (Nosotros / Jugador) tiene Flor
-    if (floresTeam0.length > 0 && floresTeam1.length === 0) {
-        const ptsTotal = floresTeam0.length * 3;
-        const nombres = floresTeam0.map(f => f.name).join(' y ');
-        logJugada(`🌸 ${nombres}: ¡FLOR! (+${ptsTotal} pts)`, 'propio');
-        if (window.audio && typeof window.audio.play === 'function') window.audio.play('flor');
-        if (window.UI && typeof window.UI.alert === 'function') {
-            await window.UI.alert(`🌸 ¡FLOR en tu equipo (${nombres})!<br>Suman ${ptsTotal} pts automáticamente. El rival no puede cantar Envido.`);
-        }
-        game.puntosPartido.jugador += ptsTotal;
-    } 
-    // CASO 2: Solo Team 1 (Ellos / Rivales) tiene Flor
-    else if (floresTeam1.length > 0 && floresTeam0.length === 0) {
-        const ptsTotal = floresTeam1.length * 3;
-        const nombres = floresTeam1.map(f => f.name).join(' y ');
-        logJugada(`🤖 ${nombres}: ¡FLOR! (+${ptsTotal} pts)`, 'rival');
-        if (window.audio && typeof window.audio.play === 'function') window.audio.play('flor');
-        if (window.UI && typeof window.UI.alert === 'function') {
-            await window.UI.alert(`🤖 ${nombres} tienen FLOR.<br>La IA cobra ${ptsTotal} pts automáticamente. No podés cantar Envido.`);
-        }
-        game.puntosPartido.oponente += ptsTotal;
-    } 
-    // CASO 3: Ambos equipos tienen Flor (Choque de flores)
-    else {
-        logJugada('🌸 ¡CHOQUE DE FLORES ENTRE EQUIPOS!', 'sistema');
-        if (window.audio && typeof window.audio.play === 'function') window.audio.play('flor');
-
-        const maxT0 = floresTeam0.reduce((prev, curr) => curr.puntos > prev.puntos ? curr : prev, floresTeam0[0]);
-        const maxT1 = floresTeam1.reduce((prev, curr) => curr.puntos > prev.puntos ? curr : prev, floresTeam1[0]);
-        const ganaTeam0 = maxT0.puntos > maxT1.puntos || (maxT0.puntos === maxT1.puntos && (game.players[game.manoSeat]?.team === 0));
-
-        if (floresTeam0.some(f => f.seat === 0) && window.UI && typeof window.UI.options === 'function') {
-            const resp = await window.UI.options(
-                `🌸 ¡CHOQUE DE FLORES!<br>Tu equipo: ${maxT0.puntos} pts (${maxT0.name}) · Rivales: ${maxT1.puntos} pts (${maxT1.name})<br><br>¿Qué querés hacer?`,
-                [
-                    { label: '¡CONTRA FLOR AL RESTO!', value: 'contra', danger: true },
-                    { label: 'Con Flor me achico (ambos +3)', value: 'achico', neutral: true }
-                ],
-                '🌸 Choque de Flores'
-            );
-
-            if (resp === 'contra') {
-                const lider = Math.max(game.puntosPartido.jugador, game.puntosPartido.oponente);
-                const premio = game.config.limitePuntos - lider;
-                if (window.shakeCards) window.shakeCards();
-                await window.UI.alert(`🗣️ ¡CONTRA FLOR AL RESTO!<br>🤖 Rivales: ¡QUIERO VALE!<br><br>${maxT0.puntos} vs ${maxT1.puntos}`);
-                if (ganaTeam0) {
-                    await window.UI.alert(`¡Tu equipo ganó la Contra Flor! (+${premio} pts) 🌸`);
-                    game.puntosPartido.jugador += premio;
-                } else {
-                    await window.UI.alert(`¡Los rivales ganaron la Contra Flor! (+${premio} pts) 🤖`);
-                    game.puntosPartido.oponente += premio;
-                }
-            } else {
-                if (window.UI.alert) await window.UI.alert(`Nadie arriesgó. Ambos bandos cobran 3 pts por cada Flor.`);
-                game.puntosPartido.jugador += floresTeam0.length * 3;
-                game.puntosPartido.oponente += floresTeam1.length * 3;
-            }
-        } else {
-            if (window.UI && typeof window.UI.alert === 'function') {
-                await window.UI.alert(`🌸 Choque de Flores: ${maxT0.name} (${maxT0.puntos} pts) vs ${maxT1.name} (${maxT1.puntos} pts). Ambos bandos cobran sus puntos.`);
-            }
-            game.puntosPartido.jugador += floresTeam0.length * 3;
-            game.puntosPartido.oponente += floresTeam1.length * 3;
-        }
-    }
-
-    if (await verificarLimitesPartido()) return;
-    game.fase = 'truco';
-    renderJuego();
+function resetRenderCache() {
+    _pr.hLen = -1; _pr.mAyu = -1; _pr.dMano = -1; _pr.iniLen = -1; _pr.pJ = -1;
+    _pr.nmJ = ''; _pr.tHLen = -1; _pr.bLen = -1; _pr.aIni = null; _pr.nMi = null;
 }
+function getDOM() {
+    if (_dom) return _dom;
+    _dom = {
+        table: document.querySelector('.table'), deckArea: document.querySelector('.deck-area'),
+        plyHand: $('player-hand'), oppHand: $('opponent-hand'), partnerHand: $('partner-hand'),
+        rivalL: $('rival-left-hand'), rivalR: $('rival-right-hand'),
+        play2p: $('play-area'), play4p: $('play-area-4p'), mesaOpp: $('mesa-oponente'), mesaPly: $('mesa-jugador'),
+        slots4p: [0, 1, 2, 3].map(s => $('slot-seat-' + s)), bazas: [1, 2, 3].map(i => $('baza-' + i)),
+        envPts: $('envido-pts'), florPts: $('flor-pts'), lblJ: $('label-malas-buenas-jugador'), lblO: $('label-malas-buenas-oponente'),
+        btnFlor: $('btn-flor'), btnEnv: $('btn-envido'), btnTruco: $('btn-truco'), btnRep: $('btn-repartir'),
+        scJ: $('mini-score-yo'), scO: $('mini-score-rival'), nmJ: $('mini-name-yo'), nmO: $('mini-name-rival'),
+        actions: $('actions-panel'), inicio: $('pantalla-inicio')
+    };
+    return _dom;
+}
+
+(function cargarConfig() {
+    try {
+        const raw = typeof localStorage !== 'undefined' && localStorage.getItem('truco_user_config');
+        if (!raw) return;
+        const c = JSON.parse(raw);
+        if (c.nombreJugador) game.config.nombreJugador = c.nombreJugador;
+        if (c.nombreOponente) game.config.nombreOponente = c.nombreOponente;
+        if (c.limitePuntos) game.config.limitePuntos = c.limitePuntos;
+        if (c.sonido !== undefined) window.audio?.setMuted?.(!c.sonido);
+        if (c.vibracion !== undefined) game.config.vibration = !!c.vibracion;
+        if (c.mostrarAyuda !== undefined) game.config.mostrarAyuda = !!c.mostrarAyuda;
+    } catch (_) {}
+})();
+
+window.ocultarBotonRepartir = function () {
+    clearInterval(autoRepartirInterval); autoRepartirInterval = null;
+    clearTimeout(window._finDeRondaTimeout); window._finDeRondaTimeout = null;
+    const btn = _dom ? _dom.btnRep : $('btn-repartir');
+    if (btn && btn.style.display !== 'none') btn.style.display = 'none';
+    _repHidden = true;
+};
+
+window.resetTimer = function () {
+    clearInterval(turnTimerInterval); turnTimerInterval = null;
+    const c = $('turn-timer-container'), b = $('turn-timer-bar'), s = $('turn-timer-seconds');
+    if (c && c.style.display !== 'none') c.style.display = 'none';
+    if (b) b.style.width = '100%';
+    if (s && s.style.display !== 'none') { s.style.display = 'none'; s.innerText = `${TURN_TIME}s`; s.style.color = 'rgba(255,255,255,.7)'; }
+};
+
+window.startTurnTimer = function (syncStart) {
+    window.resetTimer();
+    if (!esRed() || game.turnoSeat !== 0 || game.rondaTerminada || !game.partidoIniciado) return;
+    let left = Math.max(0, TURN_TIME - Math.floor((Date.now() - (syncStart || Date.now())) / 1000));
+    const c = $('turn-timer-container'), b = $('turn-timer-bar'), s = $('turn-timer-seconds');
+    if (c) c.style.display = 'block';
+    if (s) { s.style.display = 'block'; s.innerText = `${left}s`; s.style.color = left <= 5 ? 'rgba(231,76,60,.95)' : 'rgba(255,255,255,.7)'; }
+    if (b) { b.style.transition = 'none'; b.style.width = `${(left / TURN_TIME) * 100}%`; if (left > 0) setTimeout(() => { b.style.transition = `width ${left}s linear`; b.style.width = '0%'; }, 50); }
+    turnTimerInterval = setInterval(() => {
+        left--;
+        if (s) { s.innerText = `${Math.max(0, left)}s`; s.style.color = left <= 5 ? 'rgba(231,76,60,.95)' : 'rgba(255,255,255,.7)'; }
+        if (left <= 0) {
+            window.resetTimer();
+            const mc = $('modal-custom');
+            if ((!mc || mc.style.display !== 'block') && game.manoJugador.length) {
+                logJugada('⏳ Tiempo agotado. Carta al azar.', 'sistema');
+                jugarUI(Math.floor(Math.random() * game.manoJugador.length)).catch(() => {});
+            }
+        }
+    }, 1000);
+};
+
+window.mostrarMarcadorTemporal = function () {
+    const m = $('mini-marcador'); if (!m || m.dataset.manual === 'true') return;
+    m.classList.add('show-score');
+    clearTimeout(window.marcadorTimeout);
+    window.marcadorTimeout = setTimeout(() => { if (m.dataset.manual !== 'true') m.classList.remove('show-score'); }, 4500);
+};
+
+window.toggleMarcadorGlobal = function () {
+    const m = $('mini-marcador'); if (!m) return;
+    const on = m.dataset.manual !== 'true';
+    m.dataset.manual = String(on); m.classList.toggle('show-score', on);
+    setDisp('ayudante-puntos', on ? 'flex' : 'none');
+};
+window.toggleScoreModal = () => window.toggleMarcadorGlobal();
+
+window.updateSyncUIState = function () {
+    const locked = Boolean(window.isAwaitingStateSync && esRed());
+    if (locked === _syncLocked) return;
+    _syncLocked = locked;
+    getDOM().table?.classList.toggle('sync-locked', locked);
+};
 
 function logJugada(texto, tipo = 'sistema') {
-    const feed = document.getElementById('game-feed');
+    const feed = $('game-feed');
     if (feed) {
         const msg = document.createElement('div');
-        msg.className = `feed-msg ${tipo}`;
-        msg.innerText = texto;
+        msg.className = `feed-msg ${tipo}`; msg.innerText = texto;
         feed.prepend(msg);
-        
-        setTimeout(() => {
-            msg.style.opacity = '0';
-            msg.style.transform = 'translateX(-20px)';
-            setTimeout(() => msg.remove(), 500);
-        }, 8000);
+        setTimeout(() => { msg.style.opacity = '0'; msg.style.transform = 'translateX(-20px)'; setTimeout(() => msg.remove(), 500); }, 8000);
     }
-
-    // Registrar en el historial de la mano actual (para la pestaña del Chat)
-    if (window.ChatManager && typeof window.ChatManager.registrarEventoMano === 'function') {
-        // Ignorar mensajes de chat normales para que no se dupliquen (ya van a la pestaña de mensajes)
-        if (typeof texto === 'string' && texto.startsWith('💬 ')) return;
-
-        let catTipo = 'carta';
-        let autor = 'Mesa';
-        if (tipo === 'propio') autor = 'Tú';
-        else if (tipo === 'rival') autor = 'Rival';
-
-        if (texto.includes('¡FLOR!') || texto.includes('Flor') || texto.includes('Envido') || texto.includes('TRUCO') || texto.includes('Truco') || texto.includes('RETRUCO') || texto.includes('VALE') || texto.includes('¡QUIERO') || texto.includes('No quiero') || texto.includes('mazo')) {
-            catTipo = 'canto';
-        } else if (texto.includes('baza') || texto.includes('Baza') || texto.includes('⚔️') || texto.includes('⚖️')) {
-            catTipo = 'baza';
-        } else if (texto.includes('Muestra') || texto.includes('muestra') || texto.includes('mezclas') || texto.includes('reparta')) {
-            catTipo = 'muestra';
-        } else if (texto.includes('partido') || texto.includes('revancha') || texto.includes('ganó') || texto.includes('ganaste')) {
-            catTipo = 'ronda';
-        }
-
-        window.ChatManager.registrarEventoMano({
-            tipo: catTipo,
-            autor: autor,
-            titulo: catTipo === 'carta' ? 'Carta' : (catTipo === 'canto' ? 'Canto / Grito' : (catTipo === 'baza' ? 'Baza' : 'Mesa')),
-            detalle: texto,
-            tiempo: Date.now()
-        });
+    if (window.ChatManager?.registrarEventoMano && !(typeof texto === 'string' && texto.startsWith('💬 '))) {
+        const cat = /FLOR|Flor|Envido|TRUCO|Truco|RETRUCO|VALE|QUIERO|No quiero|mazo/.test(texto) ? 'canto'
+            : /baza|Baza|⚔️|⚖️/.test(texto) ? 'baza' : /Muestra|muestra|mezclas|reparta/.test(texto) ? 'muestra'
+            : /partido|revancha|ganó|ganaste/.test(texto) ? 'ronda' : 'carta';
+        const tit = { carta: 'Carta', canto: 'Canto / Grito', baza: 'Baza', muestra: 'Mesa', ronda: 'Mesa' }[cat];
+        window.ChatManager.registrarEventoMano({ tipo: cat, autor: tipo === 'propio' ? 'Tú' : tipo === 'rival' ? 'Rival' : 'Mesa', titulo: tit, detalle: texto, tiempo: Date.now() });
     }
 }
 window.logJugada = logJugada;
-window.agregarLogChat = function(autor, texto, esMio) {
-    logJugada(`💬 ${esMio ? 'Tú' : (autor || 'Rival')}: ${texto}`, esMio ? 'propio' : 'rival');
-};
+window.agregarLogChat = (autor, texto, mio) => logJugada(`💬 ${mio ? 'Tú' : (autor || 'Rival')}: ${texto}`, mio ? 'propio' : 'rival');
 
-window.iniciarSolo = function(num = 2) {
-    try {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        if (typeof borrarSesionLocal === 'function') borrarSesionLocal();
-        const inicioEl = document.getElementById('pantalla-inicio');
-        if (inicioEl) inicioEl.style.display = 'none';
-        window.modoJuego = 'singleplayer';
-        game.partidoIniciado = false;
-        game.configurarJugadores(num);
-        game.iniciarRonda();
-        const actionsPanel = document.getElementById('actions-panel');
-        if (actionsPanel) actionsPanel.style.display = (window.innerWidth <= 768) ? 'flex' : 'block';
-        const chatToggle = document.getElementById('btn-chat-toggle');
-        if (chatToggle) {
-            chatToggle.style.display = 'inline-flex';
-            chatToggle.classList.remove('hidden');
+async function resolverChoqueFlores(pts0, n0, cnt0, pts1, n1, cnt1, canChoose) {
+    const gana0 = pts0 > pts1 || (pts0 === pts1 && game.manoDelPartido === 'jugador');
+    if (canChoose && window.UI?.options) {
+        const resp = await window.UI.options(
+            `🌸 ¡CHOQUE DE FLORES!<br>Tu equipo: ${pts0} (${n0}) · Rivales: ${pts1} (${n1})`,
+            [{ label: '¡CONTRA FLOR AL RESTO!', value: 'contra', danger: true }, { label: 'Con Flor me achico (ambos +3)', value: 'achico', neutral: true }],
+            '🌸 Choque de Flores'
+        );
+        if (resp === 'contra') {
+            const p = game.calcPuntosFalta();
+            window.shakeCards?.();
+            if (gana0) { game.puntosPartido.jugador += p; await window.UI.alert(`🗣️ ¡CONTRA FLOR AL RESTO! (${pts0} vs ${pts1})<br>¡Ganó tu equipo! (+${p} pts) 🌸`); }
+            else { game.puntosPartido.oponente += p; await window.UI.alert(`🗣️ ¡CONTRA FLOR AL RESTO! (${pts0} vs ${pts1})<br>¡Ganaron los rivales! (+${p} pts) 🤖`); }
+            return;
         }
-        if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-            window.ChatManager.habilitarChat(true, null);
-        }
-        const txt = num === 4 ? "👥 ¡Partida en Parejas (2 vs 2) iniciada!" : "🧉 ¡Suerte en el paño, gurí!";
-        logJugada(txt, "sistema");
-        window.animarReparto();
-    } catch(err) {
-        console.error("Error iniciando partida en solitario:", err);
-        window.isAnimatingDeal = false;
-        renderJuego();
     }
+    await window.UI?.alert?.(`🌸 Choque de Flores (${pts0} vs ${pts1}). Ambos bandos cobran 3 pts por Flor.`);
+    game.puntosPartido.jugador += cnt0 * 3; game.puntosPartido.oponente += cnt1 * 3;
+}
+
+async function resolverFlorSingleplayer() {
+    if (esRed() || game.envidoCantado || window.florResuelta) return;
+    if (!game.players || game.players.length < 2 || !game.players.every(p => p.hand?.length === 3)) return;
+    const flores = game.players.map((p, idx) => {
+        const c = game.calcularPuntosEnvidoFlor(p.initialHand?.length === 3 ? p.initialHand : p.hand);
+        return { seat: idx, team: p.team, name: p.name, tieneFlor: c.tieneFlor, puntos: c.puntos };
+    }).filter(f => f.tieneFlor);
+    if (!flores.length) return;
+
+    window.florResuelta = true; game.envidoCantado = true; playAudio('flor');
+    const f0 = flores.filter(f => f.team === 0), f1 = flores.filter(f => f.team === 1);
+    if (f0.length && !f1.length) {
+        const pts = f0.length * 3, nom = f0.map(f => f.name).join(' y ');
+        logJugada(`🌸 ${nom}: ¡FLOR! (+${pts} pts)`, 'propio'); game.puntosPartido.jugador += pts;
+        await window.UI?.alert?.(`🌸 ¡FLOR en tu equipo (${nom})! (+${pts} pts)`);
+    } else if (f1.length && !f0.length) {
+        const pts = f1.length * 3, nom = f1.map(f => f.name).join(' y ');
+        logJugada(`🤖 ${nom}: ¡FLOR! (+${pts} pts)`, 'rival'); game.puntosPartido.oponente += pts;
+        await window.UI?.alert?.(`🤖 ${nom} tienen FLOR (+${pts} pts).`);
+    } else {
+        logJugada('🌸 ¡CHOQUE DE FLORES!', 'sistema');
+        const m0 = f0.reduce((a, b) => b.puntos > a.puntos ? b : a, f0[0]);
+        const m1 = f1.reduce((a, b) => b.puntos > a.puntos ? b : a, f1[0]);
+        await resolverChoqueFlores(m0.puntos, m0.name, f0.length, m1.puntos, m1.name, f1.length, f0.some(f => f.seat === 0));
+    }
+    if (await verificarLimitesPartido()) return;
+    game.fase = 'truco'; renderJuego();
+}
+
+async function resolverToqueEnvido(chain, iniciador) {
+    const falta = game.calcPuntosFalta();
+    const tus = game.calcularMejorEnvidoEquipo(0).puntos, mis = game.calcularMejorEnvidoEquipo(1).puntos;
+    let turno = iniciador === 'jugador' ? 'oponente' : 'jugador';
+    const mostrar = async (pts, lbl) => {
+        window.shakeCards?.(); game.recordarPuntosRival(tus, false); game.analizarBluff(tus, iniciador === 'jugador');
+        const gana = tus > mis || (tus === mis && game.manoDelPartido === 'jugador');
+        if (gana) { game.puntosPartido.jugador += pts; logJugada(`¡Ganaste el ${lbl} (${tus} vs ${mis})! (+${pts} pts)`, 'propio'); await window.UI.alert(`¡Ganaste el ${lbl}! (${tus} vs ${mis}) (+${pts} Pts)`); }
+        else { game.puntosPartido.oponente += pts; logJugada(`Perdiste el ${lbl} (${tus} vs ${mis}). (+${pts} pts IA)`, 'rival'); await window.UI.alert(`Perdiste el ${lbl} (${tus} vs ${mis}) (+${pts} Pts IA)`); }
+    };
+
+    while (true) {
+        const last = chain[chain.length - 1], lbl = TOQUE_LABEL[last] || 'Envido';
+        const pAcc = GameStateManager.calcularPuntosEnvidoCadena(chain, true, falta);
+        const pRej = GameStateManager.calcularPuntosEnvidoCadena(chain, false, falta);
+        if (turno === 'oponente') {
+            const dec = game.decidirEnvido(last, mis, game.puntosPartido.jugador - game.puntosPartido.oponente);
+            await botDelay();
+            if (dec === 'no') { playAudio('no_quiero'); game.puntosPartido.jugador += pRej; logJugada(`🤖 Rival: No quiso (+${pRej} pts)`, 'propio'); await window.UI.alert(`🤖 Rival: No quiero. (+${pRej} Pts)`); return; }
+            if ((dec === 'real' || dec === 'falta') && last !== 'falta_envido') {
+                const nxt = (last === 'real_envido' || dec === 'falta') ? 'falta_envido' : 'real_envido';
+                chain.push(nxt); playAudio(nxt); logJugada(`🤖 Rival: ¡${TOQUE_LABEL[nxt].toUpperCase()}!`, 'rival');
+                turno = 'jugador'; continue;
+            }
+            playAudio('quiero'); await window.UI.alert(`🤖 Rival: ¡QUIERO con ${mis}!`);
+            await mostrar(pAcc, lbl); return;
+        }
+        const opts = [{ label: `¡Quiero! (${pAcc} pts)`, value: 'quiero', success: true, primary: true }, { label: `No quiero (+${pRej} pts IA)`, value: 'no_quiero', neutral: true }];
+        if (last === 'envido') opts.push({ label: '¡Real Envido! (5 pts)', value: 'real_envido' }, { label: `¡Falta Envido! (${falta} pts)`, value: 'falta_envido', danger: true });
+        else if (last === 'real_envido') opts.push({ label: `¡Falta Envido! (${falta} pts)`, value: 'falta_envido', danger: true });
+        const resp = await window.UI.options(`🤖 IA: ¡${lbl}!<br>Tus puntos: ${tus}`, opts, lbl);
+        if (resp === 'quiero') { playAudio('quiero'); await mostrar(pAcc, lbl); return; }
+        if (resp === 'real_envido' || resp === 'falta_envido') {
+            chain.push(resp); playAudio(resp); logJugada(`🗣️ ¡${TOQUE_LABEL[resp].toUpperCase()}!`, 'propio');
+            await window.UI.alert(`🗣️ Tú: ¡${TOQUE_LABEL[resp].toUpperCase()}!`); turno = 'oponente'; continue;
+        }
+        playAudio('no_quiero'); game.puntosPartido.oponente += pRej; logJugada(`No quisiste el ${lbl} (+${pRej} pts IA)`, 'propio');
+        await window.UI.alert(`No quisiste el ${lbl}. (+${pRej} Pts IA)`); return;
+    }
+}
+
+window.iniciarSolo = function (num = 2) {
+    try {
+        window.ocultarBotonRepartir();
+        if (typeof borrarSesionLocal === 'function') borrarSesionLocal();
+        setDisp('pantalla-inicio', 'none'); window.modoJuego = 'singleplayer';
+        game.partidoIniciado = false; game.configurarJugadores(num); game.iniciarRonda(); resetRenderCache();
+        setDisp('actions-panel', window.innerWidth <= 768 ? 'flex' : 'block');
+        const ct = $('btn-chat-toggle'); if (ct) { ct.style.display = 'inline-flex'; ct.classList.remove('hidden'); }
+        window.ChatManager?.habilitarChat?.(true, null);
+        logJugada(num === 4 ? '👥 ¡Partida en Parejas (2 vs 2)!' : '🧉 ¡Suerte en el paño, gurí!', 'sistema');
+        window.animarReparto();
+    } catch (err) { console.error(err); window.isAnimatingDeal = false; renderJuego(); }
 };
 
 function crearCartaDOM(carta, bocaAbajo = false, isMuestra = false) {
     const div = document.createElement('div');
-    div.classList.add('card');
-    div.classList.add('pixel-card');
-    
-    if (bocaAbajo) {
-        div.classList.add('card-facedown');
-    } else if (carta) {
-        const NOMBRES_VALORES = {1: 'As', 2: 'Dos', 3: 'Tres', 4: 'Cuatro', 5: 'Cinco', 6: 'Seis', 7: 'Siete', 10: 'Sota', 11: 'Caballo', 12: 'Rey'};
-        const NOMBRES_PALOS = {'Espada': 'Espadas', 'Basto': 'Bastos', 'Copa': 'Copas', 'Oro': 'Oros'};
-        
-        let url = `assets/cards_tatu/${NOMBRES_VALORES[carta.valor]}_de_${NOMBRES_PALOS[carta.palo]}.png`;
-        
-        // Excepción por si ocurre una carta no mapeada (Anti-caídas)
-        if (!NOMBRES_VALORES[carta.valor]) url = `assets/cards_tatu/carta_reverso.png`;
-
-        div.style.backgroundImage = `url("${url}")`;
-        div.style.backgroundSize = '100% 100%';
-        div.style.backgroundPosition = 'center';
-        div.style.backgroundColor = 'transparent';
-        
-        if (carta.esPieza && typeof game !== 'undefined' && game.config && game.config.mostrarAyuda) {
+    div.className = 'card pixel-card' + (bocaAbajo ? ' card-facedown' : '') + (isMuestra ? ' card-muestra' : '');
+    if (!bocaAbajo && carta) {
+        div.style.cssText = `background-image:url("${Carta.getImageUrl(carta)}");background-size:100% 100%;background-position:center;background-color:transparent`;
+        if (carta.esPieza && game.config?.mostrarAyuda) {
             div.classList.add('pieza-glowing');
-            const piezaTag = document.createElement('div');
-            piezaTag.className = 'pieza-label-pixel';
-            piezaTag.innerText = 'PIEZA';
-            div.appendChild(piezaTag);
+            const tag = document.createElement('div'); tag.className = 'pieza-label-pixel'; tag.innerText = 'PIEZA';
+            div.appendChild(tag);
         }
     }
-
-    if(isMuestra) div.classList.add('card-muestra');
-
     return div;
 }
 
-window.isAnimatingDeal = false;
+function aplicarClasesMazo(el) {
+    const d = (game.manoSeat + game.numJugadores - 1) % game.numJugadores;
+    el.className = `deck-area deck-seat-${d}${game.numJugadores === 4 ? ' deck-4p' : ''}${d === 0 ? ' deck-mi-derecha' : (d === 2 || (game.numJugadores === 2 && d === 1)) ? ' deck-su-derecha' : ''}`;
+}
 
-window.animarReparto = async function() {
-    if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-    if (window.isAnimatingDeal) return;
+window.animarReparto = async function () {
+    window.ocultarBotonRepartir(); if (window.isAnimatingDeal) return;
     window.isAnimatingDeal = true;
-    
+    const d = getDOM();
     try {
-        const oppHandEl = document.getElementById('opponent-hand');
-        const plyHandEl = document.getElementById('player-hand');
-        const partnerHandEl = document.getElementById('partner-hand');
-        const rivalLeftHandEl = document.getElementById('rival-left-hand');
-        const rivalRightHandEl = document.getElementById('rival-right-hand');
-        const deckArea = document.querySelector('.deck-area');
-        
-        // Limpieza inicial para la animación
-        if (oppHandEl) oppHandEl.innerHTML = '';
-        if (plyHandEl) plyHandEl.innerHTML = '';
-        if (partnerHandEl) partnerHandEl.innerHTML = '';
-        if (rivalLeftHandEl) rivalLeftHandEl.innerHTML = '';
-        if (rivalRightHandEl) rivalRightHandEl.innerHTML = '';
+        [d.oppHand, d.plyHand, d.partnerHand, d.rivalL, d.rivalR].forEach(e => { if (e) e.innerHTML = ''; });
+        if (d.deckArea) { d.deckArea.innerHTML = ''; aplicarClasesMazo(d.deckArea); const mv = document.createElement('div'); mv.className = 'card pixel-card card-deck'; d.deckArea.appendChild(mv); }
+        const is4 = game.numJugadores === 4;
+        [d.partnerHand, d.rivalL, d.rivalR, d.play4p].forEach(e => { if (e) e.style.display = is4 ? 'flex' : 'none'; });
+        [d.oppHand, d.play2p].forEach(e => { if (e) e.style.display = is4 ? 'none' : 'flex'; });
 
-        if (deckArea) {
-            deckArea.innerHTML = '';
-            deckArea.className = 'deck-area';
-            
-            const dealerSeat = (game.manoSeat + game.numJugadores - 1) % game.numJugadores;
-            deckArea.classList.add(`deck-seat-${dealerSeat}`);
-            if (game.numJugadores === 4) deckArea.classList.add('deck-4p');
-            if (dealerSeat === 0) deckArea.classList.add('deck-mi-derecha');
-            else if (dealerSeat === 2 || (game.numJugadores === 2 && dealerSeat === 1)) deckArea.classList.add('deck-su-derecha');
-            
-            // El mazo visual (pixel art dorso)
-            const mazoVisual = document.createElement('div');
-            mazoVisual.classList.add('card', 'pixel-card', 'card-deck');
-            deckArea.appendChild(mazoVisual);
-        }
-
-        const playArea2p = document.getElementById('play-area');
-        const playArea4p = document.getElementById('play-area-4p');
-
-        if (game.numJugadores === 4) {
-            if (partnerHandEl) partnerHandEl.style.display = 'flex';
-            if (rivalLeftHandEl) rivalLeftHandEl.style.display = 'flex';
-            if (rivalRightHandEl) rivalRightHandEl.style.display = 'flex';
-            if (oppHandEl) oppHandEl.style.display = 'none';
-            if (playArea2p) playArea2p.style.display = 'none';
-            if (playArea4p) playArea4p.style.display = 'flex';
-
-            for (let round = 0; round < 3; round++) {
-                for (let s = 0; s < 4; s++) {
-                    const targetSeat = (game.manoSeat + s) % 4;
-                    if (window.audio && typeof window.audio.play === 'function') window.audio.play('card-deal');
-                    const card = game.players[targetSeat]?.hand[round];
-                    
-                    if (targetSeat === 0 && card && plyHandEl) {
-                        const cardDOM = crearCartaDOM(card, false);
-                        cardDOM.classList.add('animate-deal', `fan-3-${round}`);
-                        cardDOM.addEventListener('click', () => jugarUI(round));
-                        plyHandEl.appendChild(cardDOM);
-                    } else if (targetSeat === 2 && partnerHandEl && card) {
-                        const cardPart = crearCartaDOM(card, true);
-                        cardPart.classList.add('animate-deal', `fan-3-${round}`);
-                        partnerHandEl.appendChild(cardPart);
-                    } else if (targetSeat === 1 && rivalRightHandEl && card) {
-                        const cardR = crearCartaDOM(card, true);
-                        cardR.classList.add('animate-deal', `fan-3-${round}`);
-                        rivalRightHandEl.appendChild(cardR);
-                    } else if (targetSeat === 3 && rivalLeftHandEl && card) {
-                        const cardL = crearCartaDOM(card, true);
-                        cardL.classList.add('animate-deal', `fan-3-${round}`);
-                        rivalLeftHandEl.appendChild(cardL);
-                    }
-                    await new Promise(r => setTimeout(r, 120));
-                }
+        if (is4) {
+            const hosts = [d.plyHand, d.rivalR, d.partnerHand, d.rivalL];
+            for (let r = 0; r < 3; r++) for (let s = 0; s < 4; s++) {
+                const seat = (game.manoSeat + s) & 3, c = game.players[seat]?.hand[r], host = hosts[seat];
+                playAudio('card-deal');
+                if (c && host) { const cd = crearCartaDOM(c, seat !== 0); cd.classList.add('animate-deal', `fan-3-${r}`); if (seat === 0) cd.addEventListener('click', () => jugarUI(r)); host.appendChild(cd); }
+                await new Promise(res => setTimeout(res, 120));
             }
         } else {
-            if (partnerHandEl) partnerHandEl.style.display = 'none';
-            if (rivalLeftHandEl) rivalLeftHandEl.style.display = 'none';
-            if (rivalRightHandEl) rivalRightHandEl.style.display = 'none';
-            if (oppHandEl) oppHandEl.style.display = 'flex';
-            if (playArea4p) playArea4p.style.display = 'none';
-            if (playArea2p) playArea2p.style.display = 'flex';
-
             for (let i = 0; i < 3; i++) {
-                if (window.audio && typeof window.audio.play === 'function') window.audio.play('card-deal');
-                const c0 = game.manoJugador[i];
-                if (c0 && plyHandEl) {
-                    const cardDOM = crearCartaDOM(c0, false);
-                    cardDOM.classList.add('animate-deal', `fan-3-${i}`);
-                    cardDOM.addEventListener('click', () => jugarUI(i));
-                    plyHandEl.appendChild(cardDOM);
-                }
-
-                const c1 = game.manoOponente[i];
-                if (oppHandEl && c1) {
-                    const cardOpp = crearCartaDOM(c1, true);
-                    cardOpp.classList.add('animate-deal', `fan-3-${i}`);
-                    oppHandEl.appendChild(cardOpp);
-                }
-                await new Promise(r => setTimeout(r, 200));
+                playAudio('card-deal');
+                const c0 = game.manoJugador[i], c1 = game.manoOponente[i];
+                if (c0 && d.plyHand) { const cd = crearCartaDOM(c0, false); cd.classList.add('animate-deal', `fan-3-${i}`); cd.addEventListener('click', () => jugarUI(i)); d.plyHand.appendChild(cd); }
+                if (c1 && d.oppHand) { const co = crearCartaDOM(c1, true); co.classList.add('animate-deal', `fan-3-${i}`); d.oppHand.appendChild(co); }
+                await new Promise(res => setTimeout(res, 200));
             }
         }
-
-        // Muestra (Al final, debajo del mazo)
-        if (game.muestra && deckArea) {
-            if (window.audio && typeof window.audio.play === 'function') window.audio.play('card-play');
-            const muestraDOM = crearCartaDOM(game.muestra, false, true);
-            muestraDOM.classList.add('appearing');
-            deckArea.insertBefore(muestraDOM, deckArea.firstChild);
-        }
-    } catch(err) {
-        console.error("Error durante animarReparto:", err);
-    } finally {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        window.isAnimatingDeal = false;
-        renderJuego(); // Render final para asegurar estado correcto y listeners
-    }
-    
-    // Solo en singleplayer: resolver flor primero; si no hay flor y es turno del bot, que juegue
-    if (window.modoJuego === 'singleplayer') {
-        try {
-            await resolverFlorSingleplayer();
-            if (game.turnoSeat !== 0 && !game.rondaTerminada) {
-                setTimeout(async () => { await jugarBot(); }, 600);
-            }
-        } catch(e) {
-            console.error("Error en flujo posterior al reparto:", e);
-        }
-    }
+        if (game.muestra && d.deckArea) { playAudio('card-play'); const m = crearCartaDOM(game.muestra, false, true); m.classList.add('appearing'); d.deckArea.insertBefore(m, d.deckArea.firstChild); }
+    } catch (e) { console.error(e); }
+    finally { window.ocultarBotonRepartir(); window.isAnimatingDeal = false; resetRenderCache(); renderJuego(); }
+    if (!esRed()) { try { await resolverFlorSingleplayer(); if (game.turnoSeat !== 0 && !game.rondaTerminada) setTimeout(() => jugarBot(), 600); } catch (e) { console.error(e); } }
 };
 
-window.shakeCards = function() {
-    const cards = document.querySelectorAll('.card');
-    cards.forEach(c => {
-        c.classList.remove('shake');
-        void c.offsetWidth; // Trigger reflow
-        c.classList.add('shake');
-        setTimeout(() => c.classList.remove('shake'), 800);
-    });
-};
+window.shakeCards = () => document.querySelectorAll('.card').forEach(c => { c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); setTimeout(() => c.classList.remove('shake'), 800); });
 
-// Flag para evitar múltiples disparos del resolver de Flor por render
-let _florCheckScheduled = false;
-
-/**
- * Configura el abanico visual de cartas y el sistema interactivo de arrastre (Pointer Events)
- * para permitir ordenar las cartas con el botón izquierdo del ratón / toque táctil,
- * o jugarlas con un simple clic.
- */
 function habilitarArrastreYJuego(cardDOM, index, myCards, plyHandEl) {
-    let startX = 0;
-    let startY = 0;
-    let isDragging = false;
-    let wasDragged = false;
-    let currentSlotIndex = index;
-    let activePointerId = null;
-    let cardRects = [];
-    let slotCenters = [];
-    let shiftAmount = 0;
-    let siblingCards = [];
-
+    let sx = 0, sy = 0, drag = false, dragged = false, slot = index, pid = null, centers = [], shift = 0, sibs = [];
     cardDOM.addEventListener('pointerdown', (e) => {
-        // Solo responder al botón izquierdo (0) en mouse o toques táctiles/lápiz
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        if (window.isAnimatingDeal) return;
-
-        startX = e.clientX;
-        startY = e.clientY;
-        isDragging = false;
-        wasDragged = false;
-        currentSlotIndex = index;
-        activePointerId = e.pointerId;
-
-        siblingCards = Array.from(plyHandEl.children).filter(el => el.classList.contains('card'));
-        cardRects = siblingCards.map(el => el.getBoundingClientRect());
-        slotCenters = cardRects.map(r => r.left + r.width / 2);
-        shiftAmount = slotCenters.length > 1
-            ? Math.max(40, Math.abs(slotCenters[1] - slotCenters[0]))
-            : ((cardRects[0] ? cardRects[0].width : 96) - 12);
-
-        try {
-            cardDOM.setPointerCapture(e.pointerId);
-        } catch (_) {}
+        if ((e.pointerType === 'mouse' && e.button !== 0) || window.isAnimatingDeal) return;
+        sx = e.clientX; sy = e.clientY; drag = dragged = false; slot = index; pid = e.pointerId;
+        sibs = Array.from(plyHandEl.children).filter(el => el.classList.contains('card'));
+        const rects = sibs.map(el => el.getBoundingClientRect());
+        centers = rects.map(r => r.left + r.width / 2);
+        shift = centers.length > 1 ? Math.max(40, Math.abs(centers[1] - centers[0])) : ((rects[0]?.width || 96) - 12);
+        try { cardDOM.setPointerCapture(e.pointerId); } catch (_) {}
     });
-
     cardDOM.addEventListener('pointermove', (e) => {
-        if (activePointerId === null || e.pointerId !== activePointerId) return;
-
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-
-        if (!isDragging) {
-            // Umbral para distinguir un clic de un arrastre intencional para ordenar
-            if (Math.hypot(dx, dy) >= 7) {
-                isDragging = true;
-                wasDragged = true;
-                cardDOM.classList.add('is-dragging');
-                if (navigator.vibrate) navigator.vibrate(10);
-            }
-        }
-
-        if (isDragging) {
-            // Mover la carta arrastrada con elevación y leve rotación inercial
-            cardDOM.style.transform = `translate3d(${dx}px, ${dy - 12}px, 0) scale(1.1) rotate(${dx * 0.04}deg)`;
-
-            // Calcular el slot más cercano según la posición horizontal del centro de la carta
-            const currentCenterX = (slotCenters[index] || 0) + dx;
-            let nearestSlot = index;
-            let minDiff = Infinity;
-            slotCenters.forEach((centerX, sIdx) => {
-                const diff = Math.abs(currentCenterX - centerX);
-                if (diff < minDiff) {
-                    minDiff = diff;
-                    nearestSlot = sIdx;
-                }
+        if (pid === null || e.pointerId !== pid) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (!drag && Math.hypot(dx, dy) >= 7) { drag = dragged = true; cardDOM.classList.add('is-dragging'); navigator.vibrate?.(10); }
+        if (!drag) return;
+        cardDOM.style.transform = `translate3d(${dx}px,${dy - 12}px,0) scale(1.1) rotate(${dx * 0.04}deg)`;
+        const cx = (centers[index] || 0) + dx; let near = index, best = Infinity;
+        centers.forEach((c, i) => { const d = Math.abs(cx - c); if (d < best) { best = d; near = i; } });
+        if (near !== slot) {
+            slot = near;
+            sibs.forEach((s, i) => {
+                if (i === index) return;
+                s.style.transition = 'transform .2s cubic-bezier(.2,.9,.3,1)';
+                s.style.transform = (index < slot && i > index && i <= slot) ? `translateX(-${shift}px)` : (index > slot && i >= slot && i < index) ? `translateX(${shift}px)` : '';
             });
-
-            if (nearestSlot !== currentSlotIndex) {
-                currentSlotIndex = nearestSlot;
-
-                // Desplazar visualmente las cartas hermanas para abrir espacio
-                siblingCards.forEach((sibling, sIdx) => {
-                    if (sIdx === index) return;
-
-                    sibling.style.transition = 'transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1)';
-                    if (index < currentSlotIndex) {
-                        if (sIdx > index && sIdx <= currentSlotIndex) {
-                            sibling.style.transform = `translateX(-${shiftAmount}px)`;
-                        } else {
-                            sibling.style.transform = '';
-                        }
-                    } else if (index > currentSlotIndex) {
-                        if (sIdx >= currentSlotIndex && sIdx < index) {
-                            sibling.style.transform = `translateX(${shiftAmount}px)`;
-                        } else {
-                            sibling.style.transform = '';
-                        }
-                    } else {
-                        sibling.style.transform = '';
-                    }
-                });
-            }
         }
     });
-
-    const finalizarArrastre = (e) => {
-        if (activePointerId === null || e.pointerId !== activePointerId) return;
-
-        try {
-            cardDOM.releasePointerCapture(e.pointerId);
-        } catch (_) {}
-
-        activePointerId = null;
-
-        if (isDragging) {
-            const dy = e.clientY - startY;
-            cardDOM.classList.remove('is-dragging');
-            cardDOM.style.transform = '';
-
-            siblingCards.forEach(s => {
-                s.style.transform = '';
-                s.style.transition = '';
-            });
-
-            if (currentSlotIndex !== index && currentSlotIndex >= 0 && currentSlotIndex < myCards.length) {
-                // Reordenar las cartas en la mano del jugador
-                const [movedCard] = myCards.splice(index, 1);
-                myCards.splice(currentSlotIndex, 0, movedCard);
-
-                if (game.players && game.players[0]) {
-                    game.players[0].hand = myCards;
-                }
-                game.manoJugador = myCards;
-
-                if (window.audio && typeof window.audio.play === 'function') {
-                    window.audio.play('card-play');
-                }
-
-                renderJuego();
-            } else if (dy < -80 && game.turnoSeat === 0 && !game.rondaTerminada && !window.isAwaitingStateSync) {
-                // Si la soltó en la mesa hacia arriba y es su turno, jugarla
-                jugarUI(index);
-            } else {
-                renderJuego();
-            }
-
-            wasDragged = true;
-            isDragging = false;
-            setTimeout(() => { wasDragged = false; }, 350);
-        }
+    const end = (e) => {
+        if (pid === null || e.pointerId !== pid) return;
+        try { cardDOM.releasePointerCapture(e.pointerId); } catch (_) {}
+        pid = null; if (!drag) return;
+        const dy = e.clientY - sy;
+        cardDOM.classList.remove('is-dragging'); cardDOM.style.transform = '';
+        sibs.forEach(s => { s.style.transform = ''; s.style.transition = ''; });
+        if (slot !== index && slot >= 0 && slot < myCards.length) {
+            const [mv] = myCards.splice(index, 1); myCards.splice(slot, 0, mv);
+            if (game.players[0]) game.players[0].hand = myCards;
+            game.manoJugador = myCards; playAudio('card-play'); renderJuego();
+        } else if (dy < -80 && game.turnoSeat === 0 && !game.rondaTerminada && !window.isAwaitingStateSync) jugarUI(index);
+        else renderJuego();
+        dragged = true; drag = false; setTimeout(() => { dragged = false; }, 350);
     };
+    cardDOM.addEventListener('pointerup', end);
+    cardDOM.addEventListener('pointercancel', end);
+    cardDOM.addEventListener('click', (e) => { if (dragged) { dragged = false; e.preventDefault(); e.stopPropagation(); return; } jugarUI(index); });
+}
 
-    cardDOM.addEventListener('pointerup', finalizarArrastre);
-    cardDOM.addEventListener('pointercancel', finalizarArrastre);
-
-    cardDOM.addEventListener('click', (e) => {
-        if (wasDragged) {
-            wasDragged = false;
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-        }
-        jugarUI(index);
-    });
+function renderBackHand(el, cards) {
+    if (!el) return;
+    el.style.display = 'flex'; el.innerHTML = '';
+    for (let i = 0, n = cards.length; i < n; i++) { const cd = crearCartaDOM(cards[i], true); cd.classList.add(`fan-${n}-${i}`); el.appendChild(cd); }
 }
 
 function renderJuego() {
     window.renderJuego = renderJuego;
-    if (typeof window.updateSyncUIState === 'function') window.updateSyncUIState();
-
-    // GUARD: El botón de repartir/siguiente mano NUNCA debe mostrarse mientras se juegue una ronda o tras finalizar el partido
-    if (!game || !game.partidoIniciado || game.partidoFinalizado || !game.rondaTerminada) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-    }
-
     if (window.isAnimatingDeal) return;
+    const d = getDOM(), pr = _pr;
 
-    const plyHandEl = document.getElementById('player-hand');
-    const oppHandEl = document.getElementById('opponent-hand');
-    const partnerHandEl = document.getElementById('partner-hand');
-    const rivalLeftHandEl = document.getElementById('rival-left-hand');
-    const rivalRightHandEl = document.getElementById('rival-right-hand');
-    const playArea2p = document.getElementById('play-area');
-    const playArea4p = document.getElementById('play-area-4p');
+    const locked = Boolean(window.isAwaitingStateSync && esRed());
+    if (locked !== _syncLocked) { _syncLocked = locked; d.table?.classList.toggle('sync-locked', locked); }
+    if (!GameStateManager.debeMostrarRepartir(game) && !_repHidden) window.ocultarBotonRepartir();
 
-    if (game.numJugadores === 4) {
-        if (oppHandEl) oppHandEl.style.display = 'none';
-        if (playArea2p) playArea2p.style.display = 'none';
-        if (partnerHandEl) {
-            partnerHandEl.style.display = 'flex';
-            partnerHandEl.innerHTML = '';
-            const partnerCards = game.players[2]?.hand || [];
-            const totalPartner = partnerCards.length;
-            partnerCards.forEach((c, index) => {
-                const cardPart = crearCartaDOM(c, true);
-                cardPart.classList.add(`fan-${totalPartner}-${index}`);
-                partnerHandEl.appendChild(cardPart);
-            });
-        }
-        if (rivalRightHandEl) {
-            rivalRightHandEl.style.display = 'flex';
-            rivalRightHandEl.innerHTML = '';
-            const rightCards = game.players[1]?.hand || [];
-            const totalRight = rightCards.length;
-            rightCards.forEach((c, index) => {
-                const cardR = crearCartaDOM(c, true);
-                cardR.classList.add(`fan-${totalRight}-${index}`);
-                rivalRightHandEl.appendChild(cardR);
-            });
-        }
-        if (rivalLeftHandEl) {
-            rivalLeftHandEl.style.display = 'flex';
-            rivalLeftHandEl.innerHTML = '';
-            const leftCards = game.players[3]?.hand || [];
-            const totalLeft = leftCards.length;
-            leftCards.forEach((c, index) => {
-                const cardL = crearCartaDOM(c, true);
-                cardL.classList.add(`fan-${totalLeft}-${index}`);
-                rivalLeftHandEl.appendChild(cardL);
-            });
-        }
-        if (playArea4p) {
-            playArea4p.style.display = 'flex';
-            for (let s = 0; s < 4; s++) {
-                const slot = document.getElementById(`slot-seat-${s}`);
-                if (slot) {
-                    slot.innerHTML = '';
-                    if (game.mesaSlots[s]) {
-                        slot.appendChild(crearCartaDOM(game.mesaSlots[s]));
-                    }
-                }
-            }
-        }
-    } else {
-        if (partnerHandEl) partnerHandEl.style.display = 'none';
-        if (rivalLeftHandEl) rivalLeftHandEl.style.display = 'none';
-        if (rivalRightHandEl) rivalRightHandEl.style.display = 'none';
-        if (playArea4p) playArea4p.style.display = 'none';
-        if (oppHandEl) {
-            oppHandEl.style.display = 'flex';
-            oppHandEl.innerHTML = '';
-            const rivalCards = (game.players && game.players[1] && game.players[1].hand) ? game.players[1].hand : (game.manoOponente || []);
-            const totalRival = rivalCards.length;
-            rivalCards.forEach((c, index) => {
-                const cardOpp = crearCartaDOM(c, true);
-                cardOpp.classList.add(`fan-${totalRival}-${index}`);
-                oppHandEl.appendChild(cardOpp);
-            });
-        }
-        if (playArea2p) {
-            playArea2p.style.display = 'flex';
-            const mesaOpp = document.getElementById('mesa-oponente');
-            const mesaPly = document.getElementById('mesa-jugador');
-            if (mesaOpp) {
-                mesaOpp.innerHTML = '';
-                const cOpp = game.mesaSlots[1] || game.mesa?.oponente;
-                if (cOpp) mesaOpp.appendChild(crearCartaDOM(cOpp));
-            }
-            if (mesaPly) {
-                mesaPly.innerHTML = '';
-                const cPly = game.mesaSlots[0] || game.mesa?.jugador;
-                if (cPly) mesaPly.appendChild(crearCartaDOM(cPly));
-            }
-        }
-    }
+    const n = game.numJugadores, ayu = game.config.mostrarAyuda ? 1 : 0, ps = game.players;
+    const my = ps[0]?.hand || game.manoJugador || [], hLen = my.length;
+    const h0 = my[0] || null, h1 = my[1] || null, h2 = my[2] || null;
+    const p0 = !!(h0 && h0.esPieza), p1 = !!(h1 && h1.esPieza), p2 = !!(h2 && h2.esPieza);
+    const o1 = (ps[1]?.hand || game.manoOponente || []).length;
+    const o2 = n === 4 ? (ps[2]?.hand?.length || 0) : 0, o3 = n === 4 ? (ps[3]?.hand?.length || 0) : 0;
 
-    if (plyHandEl) {
-        plyHandEl.innerHTML = '';
-        const myCards = (game.players && game.players[0] && game.players[0].hand) ? game.players[0].hand : (game.manoJugador || []);
-        const totalCards = myCards.length;
-        myCards.forEach((c, index) => {
-            const cardDOM = crearCartaDOM(c, false);
-            cardDOM.classList.add(`fan-${totalCards}-${index}`);
-            cardDOM.dataset.index = index;
-            habilitarArrastreYJuego(cardDOM, index, myCards, plyHandEl);
-            plyHandEl.appendChild(cardDOM);
-        });
-    }
-
-    const deckArea = document.querySelector('.deck-area');
-    if (deckArea) {
-        deckArea.innerHTML = '';
-        deckArea.className = 'deck-area';
-        
-        const dealerSeat = (game.manoSeat + game.numJugadores - 1) % game.numJugadores;
-        deckArea.classList.add(`deck-seat-${dealerSeat}`);
-        if (game.numJugadores === 4) deckArea.classList.add('deck-4p');
-        if (dealerSeat === 0) deckArea.classList.add('deck-mi-derecha');
-        else if (dealerSeat === 2 || (game.numJugadores === 2 && dealerSeat === 1)) deckArea.classList.add('deck-su-derecha');
-
-        if (game.muestra) {
-            const muestraDOM = crearCartaDOM(game.muestra, false, true);
-            deckArea.appendChild(muestraDOM);
-        }
-        
-        const mazoDescifrado = crearCartaDOM(null, true);
-        mazoDescifrado.classList.remove('card-facedown');
-        mazoDescifrado.classList.add('card-deck');
-        deckArea.appendChild(mazoDescifrado);
-    }
-
-    const calc = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador);
-    const envPts = document.getElementById('envido-pts');
-    const florPts = document.getElementById('flor-pts');
-    if(envPts) envPts.innerText = `${calc.puntos} pts (${calc.tipo})`;
-    if(florPts) florPts.innerText = calc.tieneFlor ? `Sí (Obligatorio)` : `No`;
-
-    // Visual: Malas o Buenas en el Marcador
-    const ptsJ = game.puntosPartido.jugador;
-    const ptsO = game.puntosPartido.oponente;
-    const mitad = game.config.limitePuntos / 2;
-    
-    const labelJ = document.getElementById('label-malas-buenas-jugador');
-    const labelO = document.getElementById('label-malas-buenas-oponente');
-    if (labelJ) labelJ.innerText = ptsJ < mitad ? 'MALAS' : 'BUENAS';
-    if (labelO) labelO.innerText = ptsO < mitad ? 'MALAS' : 'BUENAS';
-
-    const btnFlor = document.getElementById('btn-flor');
-    const btnEnvido = document.getElementById('btn-envido');
-    const btnTruco = document.getElementById('btn-truco');
-    
-    // REGLA DE TRUCO: Solo puedes cantar si es tu turno o si la palabra te favorece
-    const esMiTurno = game.turno === 'jugador';
-
-    // NOTA: La resolución de flor se gestiona exclusivamente desde animarReparto() para evitar
-    // race conditions. El flag _florCheckScheduled se mantiene solo como guardia de seguridad.
-    // No disparar desde renderJuego para evitar loops y deadlocks.
-    
-    // Envido y Flor
-    if (btnFlor && btnEnvido) {
-        // Fase de cantos: el envido y la flor solo valen antes de tirar la segunda carta
-        if (game.manoJugador.length === 3 && !game.envidoCantado) {
-            if (calc.tieneFlor) {
-                btnFlor.style.display = 'block';
-                btnEnvido.style.display = 'none';
-                if (!esMiTurno) {
-                    btnFlor.style.opacity = '0.7';
-                } else {
-                    btnFlor.style.opacity = '1';
-                }
-            } else {
-                btnFlor.style.display = 'none';
-                btnEnvido.style.display = 'block';
-                // Si no es mi turno, se ven opacos (Regla de Mano/Pie) pero los dejamos clickeables para dar feedback
-                if (!esMiTurno) {
-                    btnEnvido.style.opacity = '0.5';
-                    btnEnvido.style.filter = 'grayscale(80%)';
-                } else {
-                    btnEnvido.style.opacity = '1';
-                    btnEnvido.style.filter = 'none';
-                }
-            }
+    if (pr.n !== n || pr.ayu !== ayu || pr.hLen !== hLen || pr.h0 !== h0 || pr.h1 !== h1 || pr.h2 !== h2 ||
+        pr.p0 !== p0 || pr.p1 !== p1 || pr.p2 !== p2 || pr.o1 !== o1 || pr.o2 !== o2 || pr.o3 !== o3) {
+        pr.n = n; pr.ayu = ayu; pr.hLen = hLen; pr.h0 = h0; pr.h1 = h1; pr.h2 = h2;
+        pr.p0 = p0; pr.p1 = p1; pr.p2 = p2; pr.o1 = o1; pr.o2 = o2; pr.o3 = o3;
+        if (n === 4) {
+            if (d.oppHand) d.oppHand.style.display = 'none';
+            if (d.play2p) d.play2p.style.display = 'none';
+            if (d.play4p) d.play4p.style.display = 'flex';
+            renderBackHand(d.partnerHand, ps[2]?.hand || []); renderBackHand(d.rivalR, ps[1]?.hand || []); renderBackHand(d.rivalL, ps[3]?.hand || []);
         } else {
-            btnFlor.style.display = 'none';
-            btnEnvido.style.display = 'none';
+            if (d.partnerHand) d.partnerHand.style.display = 'none';
+            if (d.rivalL) d.rivalL.style.display = 'none';
+            if (d.rivalR) d.rivalR.style.display = 'none';
+            if (d.play4p) d.play4p.style.display = 'none';
+            if (d.play2p) d.play2p.style.display = 'flex';
+            renderBackHand(d.oppHand, ps[1]?.hand || game.manoOponente || []);
+        }
+        if (d.plyHand) {
+            d.plyHand.innerHTML = '';
+            for (let i = 0; i < hLen; i++) { const cd = crearCartaDOM(my[i], false); cd.classList.add(`fan-${hLen}-${i}`); cd.dataset.index = i; habilitarArrastreYJuego(cd, i, my, d.plyHand); d.plyHand.appendChild(cd); }
         }
     }
 
-    // Truco
-    if (btnTruco) {
-        const bloqueoPorEstado = game.apuestaTruco.turnoCantar === 'oponente' || game.apuestaTruco.estado === 'vale4';
-        const bloqueado = !esMiTurno || bloqueoPorEstado;
+    const sl = game.mesaSlots, m0 = sl[0] || game.mesa?.jugador || null, m1 = sl[1] || game.mesa?.oponente || null;
+    const m2 = n === 4 ? (sl[2] || null) : null, m3 = n === 4 ? (sl[3] || null) : null;
+    if (pr.mAyu !== ayu || pr.m0 !== m0 || pr.m1 !== m1 || pr.m2 !== m2 || pr.m3 !== m3) {
+        pr.mAyu = ayu; pr.m0 = m0; pr.m1 = m1; pr.m2 = m2; pr.m3 = m3;
+        if (n === 4) { for (let s = 0; s < 4; s++) { const el = d.slots4p[s]; if (el) { el.innerHTML = ''; if (sl[s]) el.appendChild(crearCartaDOM(sl[s])); } } }
+        else { if (d.mesaOpp) { d.mesaOpp.innerHTML = ''; if (m1) d.mesaOpp.appendChild(crearCartaDOM(m1)); } if (d.mesaPly) { d.mesaPly.innerHTML = ''; if (m0) d.mesaPly.appendChild(crearCartaDOM(m0)); } }
+    }
 
-        if (bloqueado) {
-            btnTruco.style.opacity = '0.4';
-            btnTruco.style.filter = 'grayscale(100%)';
-            btnTruco.style.pointerEvents = 'none';
-        } else {
-            btnTruco.style.opacity = '1';
-            btnTruco.style.filter = 'none';
-            btnTruco.style.pointerEvents = 'auto';
+    const mu = game.muestra;
+    if ((pr.dN !== n || pr.dMano !== game.manoSeat || pr.dMu !== mu || pr.dAyu !== ayu) && d.deckArea) {
+        pr.dN = n; pr.dMano = game.manoSeat; pr.dMu = mu; pr.dAyu = ayu;
+        d.deckArea.innerHTML = ''; aplicarClasesMazo(d.deckArea);
+        if (mu) d.deckArea.appendChild(crearCartaDOM(mu, false, true));
+        const mazo = crearCartaDOM(null, true); mazo.classList.remove('card-facedown'); mazo.classList.add('card-deck'); d.deckArea.appendChild(mazo);
+    }
+
+    const ini = miManoIni(), iLen = ini.length, i0 = ini[0] || null, i1 = ini[1] || null, i2 = ini[2] || null;
+    if (pr.iniLen !== iLen || pr.ini0 !== i0 || pr.ini1 !== i1 || pr.ini2 !== i2) {
+        pr.iniLen = iLen; pr.ini0 = i0; pr.ini1 = i1; pr.ini2 = i2;
+        pr.calc = game.calcularPuntosEnvidoFlor(ini);
+        if (d.envPts) d.envPts.innerText = `${pr.calc.puntos} pts (${pr.calc.tipo})`;
+        if (d.florPts) d.florPts.innerText = pr.calc.tieneFlor ? 'Sí (Obligatorio)' : 'No';
+    }
+    const calc = pr.calc;
+
+    const ptsJ = game.puntosPartido.jugador, ptsO = game.puntosPartido.oponente, lim = game.config.limitePuntos;
+    if (pr.pJ !== ptsJ || pr.pO !== ptsO || pr.lim !== lim) {
+        pr.pJ = ptsJ; pr.pO = ptsO; pr.lim = lim;
+        if (d.lblJ) d.lblJ.innerText = ptsJ < lim / 2 ? 'MALAS' : 'BUENAS';
+        if (d.lblO) d.lblO.innerText = ptsO < lim / 2 ? 'MALAS' : 'BUENAS';
+        if (d.scJ) d.scJ.innerText = ptsJ;
+        if (d.scO) d.scO.innerText = ptsO;
+        if ((ptsJ >= lim || ptsO >= lim) && !game.partidoFinalizado) setTimeout(verificarLimitesPartido, 300);
+        if (ptsJ !== lastJugadorPts || ptsO !== lastOponentePts) { lastJugadorPts = ptsJ; lastOponentePts = ptsO; if (game.partidoIniciado) window.mostrarMarcadorTemporal(); }
+    }
+
+    if (pr.nmJ !== game.config.nombreJugador || pr.nmO !== game.config.nombreOponente) {
+        pr.nmJ = game.config.nombreJugador; pr.nmO = game.config.nombreOponente;
+        if (d.nmJ) d.nmJ.innerText = pr.nmJ;
+        if (d.nmO) d.nmO.innerText = pr.nmO;
+    }
+
+    const esMi = game.turnoSeat === 0, ap = game.apuestaTruco;
+    if (pr.tMi !== esMi || pr.tHLen !== hLen || pr.tEnv !== game.envidoCantado || pr.tFlor !== calc.tieneFlor || pr.tEst !== ap.estado || pr.tCant !== ap.turnoCantar) {
+        pr.tMi = esMi; pr.tHLen = hLen; pr.tEnv = game.envidoCantado; pr.tFlor = calc.tieneFlor; pr.tEst = ap.estado; pr.tCant = ap.turnoCantar;
+        if (d.btnFlor && d.btnEnv) {
+            if (hLen === 3 && !game.envidoCantado) {
+                d.btnFlor.style.display = calc.tieneFlor ? 'block' : 'none';
+                d.btnEnv.style.display = calc.tieneFlor ? 'none' : 'block';
+                d.btnFlor.style.opacity = esMi ? '1' : '0.7';
+                d.btnEnv.style.opacity = esMi ? '1' : '0.5';
+                d.btnEnv.style.filter = esMi ? 'none' : 'grayscale(80%)';
+            } else { d.btnFlor.style.display = d.btnEnv.style.display = 'none'; }
         }
-        
-        if (game.apuestaTruco.estado === 'nada') btnTruco.innerText = '¡TRUCO!';
-        else if (game.apuestaTruco.estado === 'truco') btnTruco.innerText = '¡RETRUCO!';
-        else if (game.apuestaTruco.estado === 'retruco') btnTruco.innerText = '¡VALE 4!';
-    }
-
-    const scoreJugador = document.getElementById('mini-score-yo');
-    const scoreOponente = document.getElementById('mini-score-rival');
-    if(scoreJugador) scoreJugador.innerText = game.puntosPartido.jugador;
-    if(scoreOponente) scoreOponente.innerText = game.puntosPartido.oponente;
-    
-    const lim = game.config.limitePuntos;
-    if ((game.puntosPartido.jugador >= lim || game.puntosPartido.oponente >= lim) && !game.partidoFinalizado) {
-        if (typeof verificarLimitesPartido === 'function') {
-            setTimeout(verificarLimitesPartido, 300);
-        }
-    }
-
-    // Auto-mostrar marcador si hay variación de puntos
-    if (game.puntosPartido.jugador !== lastJugadorPts || game.puntosPartido.oponente !== lastOponentePts) {
-        lastJugadorPts = game.puntosPartido.jugador;
-        lastOponentePts = game.puntosPartido.oponente;
-        if (window.mostrarMarcadorTemporal && game.partidoIniciado) {
-            window.mostrarMarcadorTemporal();
-        }
-    }
-    
-    const nameJugador = document.getElementById('mini-name-yo');
-    const nameOponente = document.getElementById('mini-name-rival');
-    if(nameJugador) nameJugador.innerText = game.config.nombreJugador;
-    if(nameOponente) nameOponente.innerText = game.config.nombreOponente;
-
-    const actionsPanel = document.getElementById('actions-panel');
-    const inicioEl = document.getElementById('pantalla-inicio');
-    const isInicioVisible = inicioEl && inicioEl.style.display !== 'none';
-    if (actionsPanel) {
-        if (isInicioVisible || !game.partidoIniciado) {
-            actionsPanel.style.display = 'none';
-        } else {
-            actionsPanel.style.display = (window.innerWidth <= 768) ? 'flex' : 'block';
-        }
-    }
-
-    const btnTogglePuntos = document.getElementById('toggle-puntos-btn');
-    if (btnTogglePuntos) {
-        btnTogglePuntos.style.opacity = (game.partidoIniciado && !isInicioVisible) ? '1' : '0';
-        btnTogglePuntos.style.pointerEvents = (game.partidoIniciado && !isInicioVisible) ? 'auto' : 'none';
-    }
-
-    for(let i=1; i<=3; i++) {
-        const slot = document.getElementById('baza-'+i);
-        if(slot) {
-            slot.className = 'baza-slot';
-            if (game.registroBazas[i-1]) {
-                const b = game.registroBazas[i-1];
-                if (b === 'jugador') slot.classList.add('baza-p');
-                else if (b === 'oponente') slot.classList.add('baza-o');
-                else if (b === 'empate') slot.classList.add('baza-e');
-            }
+        if (d.btnTruco) {
+            const bloq = !esMi || ap.turnoCantar === 'oponente' || ap.estado === 'vale4';
+            d.btnTruco.style.opacity = bloq ? '0.4' : '1';
+            d.btnTruco.style.filter = bloq ? 'grayscale(100%)' : 'none';
+            d.btnTruco.style.pointerEvents = bloq ? 'none' : 'auto';
+            const lbl = { nada: '¡TRUCO!', truco: '¡RETRUCO!', retruco: '¡VALE 4!' }[ap.estado];
+            if (lbl) d.btnTruco.innerText = lbl;
         }
     }
 
-    // Ocultar typing indicator en singleplayer si le toca al jugador o si terminó la ronda
-    const typingInd = document.getElementById('typing-indicator');
-    if (typingInd && (game.turnoSeat === 0 || game.rondaTerminada || !game.partidoIniciado)) {
-        typingInd.style.display = 'none';
-        typingInd.innerText = '';
+    const rb = game.registroBazas, bLen = rb.length;
+    if (pr.bLen !== bLen || pr.b0 !== rb[0] || pr.b1 !== rb[1] || pr.b2 !== rb[2]) {
+        pr.bLen = bLen; pr.b0 = rb[0]; pr.b1 = rb[1]; pr.b2 = rb[2];
+        for (let i = 0; i < 3; i++) { const b = rb[i]; if (d.bazas[i]) d.bazas[i].className = 'baza-slot' + (b === 'jugador' ? ' baza-p' : b === 'oponente' ? ' baza-o' : b === 'empate' ? ' baza-e' : ''); }
     }
 
-    // --- LÓGICA DE TURNO CENTRALIZADA (Timer vs Rival Pensando) ---
-    if (game.partidoIniciado && !game.partidoFinalizado && !game.rondaTerminada && window.modoJuego === 'multiplayer') {
-        if (game.turno === 'jugador') {
-            if (typeof window.resetTimer === 'function') window.resetTimer();
-            if (typeof window.startTurnTimer === 'function') {
-                // El serverTimeOffset ayuda a que el timer sea preciso tras sincronizar
-                const timerStart = (window.lastServerData && window.lastServerData.timerStartTime) ? window.lastServerData.timerStartTime : Date.now();
-                window.startTurnTimer(timerStart);
-            }
-            if (typeof removerEstadoRival === 'function') removerEstadoRival();
-        } else {
-            if (typeof window.resetTimer === 'function') window.resetTimer();
-            if (typeof mostrarEstadoRival === 'function') {
-                const nombreRival = (game.config.nombreOponente && game.config.nombreOponente !== 'RIVAL') ? game.config.nombreOponente : 'Rival';
-                mostrarEstadoRival(`${nombreRival} está pensando...`);
-            }
-        }
-    } else {
-        if (typeof window.resetTimer === 'function') window.resetTimer();
-        if (typeof removerEstadoRival === 'function') removerEstadoRival();
+    if (pr.aIni !== game.partidoIniciado || pr.aFin !== game.partidoFinalizado || pr.aTer !== game.rondaTerminada ||
+        pr.nMi !== esMi || pr.nModo !== window.modoJuego || pr.nNom !== game.config.nombreOponente) {
+        pr.aIni = game.partidoIniciado; pr.aFin = game.partidoFinalizado; pr.aTer = game.rondaTerminada;
+        pr.nMi = esMi; pr.nModo = window.modoJuego; pr.nNom = game.config.nombreOponente;
+        const isIni = Boolean(d.inicio && d.inicio.style.display !== 'none');
+        if (d.actions) d.actions.style.display = (isIni || !game.partidoIniciado) ? 'none' : (window.innerWidth <= 768 ? 'flex' : 'block');
+        if (game.partidoIniciado && !game.partidoFinalizado && !game.rondaTerminada && esRed()) {
+            window.resetTimer();
+            if (esMi) { window.startTurnTimer(window.lastServerData?.timerStartTime || Date.now()); if (typeof removerEstadoRival === 'function') removerEstadoRival(); }
+            else if (typeof mostrarEstadoRival === 'function') mostrarEstadoRival(`${(game.config.nombreOponente && game.config.nombreOponente !== 'RIVAL') ? game.config.nombreOponente : 'Rival'} está pensando...`);
+        } else { window.resetTimer(); if (typeof removerEstadoRival === 'function') removerEstadoRival(); }
     }
 }
 
-window.isAwaitingStateSync = false;
-window.syncTimeout = null;
-window.startSyncTimeout = function(ms = 4000) {
-    if (window.syncTimeout) clearTimeout(window.syncTimeout);
-    window.syncTimeout = setTimeout(() => {
-        if (window.isAwaitingStateSync) {
-            console.warn('⏳ Sincronización lenta: Desbloqueo de emergencia activado.');
-            window.isAwaitingStateSync = false;
-            if (typeof toggleSyncOverlay === 'function') toggleSyncOverlay(false);
-            renderJuego();
-        }
-    }, ms);
+window.startSyncTimeout = function (ms = 4000) {
+    clearTimeout(window.syncTimeout);
+    window.syncTimeout = setTimeout(() => { if (!window.isAwaitingStateSync) return; window.isAwaitingStateSync = false; toggleSyncOverlay?.(false); renderJuego(); }, ms);
 };
 
-async function jugarUI(indexCarta) {
+async function jugarUI(idx) {
     if (game.turnoSeat !== 0 || game.rondaTerminada || window.isAwaitingStateSync || window.isAnimatingDeal || window.isResolvingTrick) return;
-    
     window.lastPlayerPlayTime = Date.now();
-    const c = game.players[0]?.hand[indexCarta];
-    if (!c) return;
-    const nombre = c.getNombreCriollo(game.paloMuestra, game.piezasActivas);
-    
-    const cartaAprobada = game.jugarCarta(0, indexCarta);
-    if (!cartaAprobada) {
-        logJugada("⚠️ No podés jugar esa carta ahora.", "sistema");
-        return;
-    }
-
-    logJugada(`🃏 Jugaste ${nombre}`, 'propio');
-    if (window.audio && typeof window.audio.play === 'function') window.audio.play('card-play');
-    
-    if (window.modoJuego === 'multiplayer') {
-        window.isAwaitingStateSync = true;
-        window.startSyncTimeout();
-        enviarAccionFirebase('jugar_carta', { index: indexCarta, carta: { valor: c.valor, palo: c.palo } });
+    const c = game.players[0]?.hand[idx]; if (!c) return;
+    const nom = typeof c.getNombreCriollo === 'function' ? c.getNombreCriollo(game.paloMuestra, game.piezasActivas) : `${c.valor} de ${c.palo}`;
+    if (!game.jugarCarta(0, idx)) { logJugada('⚠️ No podés jugar esa carta ahora.', 'sistema'); return; }
+    logJugada(`🃏 Jugaste ${nom}`, 'propio'); playAudio('card-play');
+    if (esRed()) {
+        window.isAwaitingStateSync = true; window.startSyncTimeout();
+        enviarAccionFirebase('jugar_carta', { index: idx, carta: { valor: c.valor, palo: c.palo } });
         sincronizarEstadoMotor({ timerStartTime: Date.now() });
     }
-    
     renderJuego();
-
-    const cartasJugadas = game.mesaSlots.filter(x => x !== null);
-    if (cartasJugadas.length === game.numJugadores) {
-        await verificarResolucionMesa();
-        if (window.modoJuego === 'multiplayer') sincronizarEstadoMotor({ timerStartTime: Date.now() });
-    } else {
-        if (window.modoJuego === 'singleplayer' && game.turnoSeat !== 0) {
-            setTimeout(async () => { await jugarBot(); }, 600);
-        }
-    }
+    if (game.mesaSlots.filter(Boolean).length === game.numJugadores) {
+        await verificarResolucionMesa(); if (esRed()) sincronizarEstadoMotor({ timerStartTime: Date.now() });
+    } else if (!esRed() && game.turnoSeat !== 0) setTimeout(() => jugarBot(), 600);
 }
 
 async function verificarLimitesPartido() {
     if (game.partidoFinalizado || window.isWinnerAlertShowing) return true;
-    
-    const lim = game.config.limitePuntos;
-    const jLlega = game.puntosPartido.jugador >= lim;
-    const oLlega = game.puntosPartido.oponente >= lim;
-
-    if (jLlega || oLlega) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        window.isWinnerAlertShowing = true; // Bloqueo de entrada
-        let ganadorPartido = null;
-        if (jLlega && !oLlega) ganadorPartido = 'jugador';
-        else if (oLlega && !jLlega) ganadorPartido = 'oponente';
-        else {
-            // Choque mortal: Ambos cobraron puntos simultáneos superando el límite. Gana el Mano.
-            ganadorPartido = game.manoDelPartido;
-        }
-        
-        game.partidoFinalizado = true;
-        const txt = ganadorPartido === 'jugador' ? 
-            `🎉 ¡PARTIDO LIQUIDADO!<br>Ganaste ${game.puntosPartido.jugador} a ${game.puntosPartido.oponente} 🧉` : 
-            `💀 ¡LA MÁQUINA (O EL RIVAL) TE PASÓ POR ARRIBA!<br>Marchaste ${game.puntosPartido.oponente} a ${game.puntosPartido.jugador} 🤖`;
-        
-        await window.UI.alert(txt, "🏆 FIN DEL PARTIDO 🏆");
-        window.resetTimer();
-        window.isWinnerAlertShowing = false; // Reset tras cerrar el modal
-        
-        if (window.modoJuego === 'multiplayer') {
-            window.finalizarSalaFirebase();
-            const revancha = await window.UI.confirm("¿Querés pedirle una revancha al rival?", "Revancha");
-            if (revancha) {
-                if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-                window.esperandoRespuestaRevancha = true; // Flag anti-duplicados por lag
-                enviarAccionFirebase('pedir_revancha');
-                await window.UI.alert("Esperando respuesta del rival...");
-            } else {
-                enviarAccionFirebase('respuesta_revancha', { aceptada: false });
-                setTimeout(() => location.reload(), 500);
-            }
-        } else {
-            const revancha = await window.UI.confirm("¿Querés jugar otro partido de revancha contra la IA?");
-            if (revancha) {
-                if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-                game.puntosPartido.jugador = 0;
-                game.puntosPartido.oponente = 0;
-                game.partidoFinalizado = false;
-                game.partidoIniciado = false;
-                const num = game.numJugadores || 2;
-                logJugada("🔄 Comenzando nuevo partido de revancha...", "sistema");
-                window.iniciarSolo(num);
-            } else {
-                location.reload();
-            }
-        }
-        return true;
-    }
-    return false;
+    const lim = game.config.limitePuntos, jL = game.puntosPartido.jugador >= lim, oL = game.puntosPartido.oponente >= lim;
+    if (!jL && !oL) return false;
+    window.ocultarBotonRepartir(); window.isWinnerAlertShowing = true; game.partidoFinalizado = true;
+    const win = (jL && !oL) ? 'jugador' : (oL && !jL) ? 'oponente' : game.manoDelPartido;
+    await window.UI.alert(win === 'jugador' ? `🎉 ¡GANASTE ${game.puntosPartido.jugador} a ${game.puntosPartido.oponente}! 🧉` : `💀 ¡PERDISTE ${game.puntosPartido.oponente} a ${game.puntosPartido.jugador}! 🤖`, '🏆 FIN DEL PARTIDO 🏆');
+    window.resetTimer(); window.isWinnerAlertShowing = false;
+    if (esRed()) {
+        window.finalizarSalaFirebase();
+        if (await window.UI.confirm('¿Pedir revancha al rival?', 'Revancha')) {
+            window.ocultarBotonRepartir(); window.esperandoRespuestaRevancha = true; enviarAccionFirebase('pedir_revancha');
+            await window.UI.alert('Esperando respuesta del rival...');
+        } else { enviarAccionFirebase('respuesta_revancha', { aceptada: false }); setTimeout(() => location.reload(), 500); }
+    } else if (await window.UI.confirm('¿Jugar revancha contra la IA?')) {
+        window.ocultarBotonRepartir(); game.puntosPartido = { jugador: 0, oponente: 0 }; game.partidoFinalizado = game.partidoIniciado = false;
+        window.iniciarSolo(game.numJugadores || 2);
+    } else location.reload();
+    return true;
 }
 
 async function jugarBot() {
-    const currentBot = game.players[game.turnoSeat];
-    if (!currentBot || !currentBot.isBot || !currentBot.hand || currentBot.hand.length === 0) return;
-    
-    const indicator = document.getElementById('typing-indicator');
-    if (indicator) {
-        indicator.innerText = `${currentBot.name} está pensando...`;
-        indicator.style.display = 'block';
-    }
-
-    // Espera sutil para ritmo orgánico
+    const rid = game.idRonda, seat = game.turnoSeat, bot = game.players[seat];
+    if (!bot || !bot.isBot || !bot.hand?.length || game.rondaTerminada) return;
     await botDelay();
-
-    const hand = currentBot.hand;
-    const poderMano = game.evaluarPoderMano(hand);
-    const probBluff = Math.random() < 0.15;
-    const esDormido = Math.random() < 0.10;
-
-    // Cantos en 1v1 (Seat 1) o 2v2 (Rivales Seat 1 y 3)
-    const esRivalTurno = (game.numJugadores === 2 && currentBot.seat === 1) || (game.numJugadores === 4 && (currentBot.seat === 1 || currentBot.seat === 3));
-    if (esRivalTurno) {
-        const teamIAEnvido = (typeof game.calcularMejorEnvidoEquipo === 'function' && game.numJugadores === 4)
-            ? game.calcularMejorEnvidoEquipo(1)
-            : game.calcularPuntosEnvidoFlor(game.manoInicialOponente || game.manoOponente);
-        const teamJGEnvido = (typeof game.calcularMejorEnvidoEquipo === 'function' && game.numJugadores === 4)
-            ? game.calcularMejorEnvidoEquipo(0)
-            : game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador);
-
-        // Envido si corresponde y ninguno tiene Flor
-        if (hand.length === 3 && !game.envidoCantado && !teamIAEnvido.tieneFlor && !teamJGEnvido.tieneFlor && teamIAEnvido.puntos >= 27 && !esDormido) {
+    if (game.rondaTerminada || game.idRonda !== rid || game.turnoSeat !== seat || !bot.hand.length) return;
+    const hand = bot.hand, poder = game.evaluarPoderMano(hand);
+    if (bot.team === 1) {
+        const eIA = game.calcularMejorEnvidoEquipo(1), eJG = game.calcularMejorEnvidoEquipo(0);
+        if (hand.length === 3 && !game.envidoCantado && !eIA.tieneFlor && !eJG.tieneFlor && eIA.puntos >= 27 && Math.random() >= 0.1) {
             game.envidoCantado = true;
-            const ptsFalta = typeof game.calcPuntosFalta === 'function' ? game.calcPuntosFalta() : 15;
             const dif = game.puntosPartido.oponente - game.puntosPartido.jugador;
-
-            // Determinar toque inicial del bot según cartas
-            let tipoBotToque = 'envido';
-            let labelBotToque = 'Envido';
-            let ptsBase = 2;
-            if (teamIAEnvido.puntos >= 33 && Math.random() < 0.4) {
-                tipoBotToque = 'real_envido';
-                labelBotToque = 'Real Envido';
-                ptsBase = 3;
-            } else if (teamIAEnvido.puntos >= 34 && dif < -5 && Math.random() < 0.5) {
-                tipoBotToque = 'falta_envido';
-                labelBotToque = 'Falta Envido';
-                ptsBase = ptsFalta;
-            }
-
-            window.audio && window.audio.play(tipoBotToque);
-            logJugada(`🤖 Rival: ¡${labelBotToque.toUpperCase()}!`, 'rival');
-
-            const opcionesRespuesta = [
-                { label: `¡Quiero! (${ptsBase} pts)`, value: "quiero", success: true, primary: true },
-                { label: `No quiero (+1 pt para la IA)`, value: "no_quiero", neutral: true }
-            ];
-
-            if (tipoBotToque === 'envido') {
-                opcionesRespuesta.push({ label: `¡Real Envido! (5 pts en juego)`, value: "real_envido" });
-                opcionesRespuesta.push({ label: `¡Falta Envido! (${ptsFalta} pts)`, value: "falta_envido", danger: true });
-            } else if (tipoBotToque === 'real_envido') {
-                opcionesRespuesta.push({ label: `¡Falta Envido! (${ptsFalta} pts)`, value: "falta_envido", danger: true });
-            }
-
-            const respJG = await window.UI.options(
-                `🤖 IA: ¡${labelBotToque}!<br><br>Tus puntos: ${teamJGEnvido.puntos}<br>¿Qué respondes?`,
-                opcionesRespuesta,
-                labelBotToque
-            );
-
-            if (respJG === 'quiero') {
-                window.audio && window.audio.play('quiero');
-                game.recordarPuntosRival(teamJGEnvido.puntos, false);
-                if (teamJGEnvido.puntos > teamIAEnvido.puntos || (teamJGEnvido.puntos === teamIAEnvido.puntos && game.manoDelPartido === 'jugador')) {
-                    await window.UI.alert(`¡Ganaste el ${labelBotToque}! (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+${ptsBase} Pts)`);
-                    logJugada(`¡Ganaste el ${labelBotToque} (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos})! (+${ptsBase} pts)`, 'propio');
-                    game.puntosPartido.jugador += ptsBase;
-                } else {
-                    await window.UI.alert(`Perdiste el ${labelBotToque} (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+${ptsBase} Pts para la IA)`);
-                    logJugada(`Perdiste el ${labelBotToque} (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}). (+${ptsBase} pts IA)`, 'rival');
-                    game.puntosPartido.oponente += ptsBase;
-                }
-            } else if (respJG === 'no_quiero') {
-                window.audio && window.audio.play('no_quiero');
-                await window.UI.alert(`No quisiste el ${labelBotToque}. (+1 Pt para la IA)`);
-                logJugada(`No quisiste el ${labelBotToque} (+1 pt para la IA)`, 'propio');
-                game.puntosPartido.oponente += 1;
-            } else if (respJG === 'real_envido') {
-                window.audio && window.audio.play('real_envido');
-                logJugada(`🗣️ ¡REAL ENVIDO!`, 'propio');
-                await window.UI.alert(`🗣️ Tú: ¡REAL ENVIDO!<br>(Esperando respuesta de la IA...)`);
-                const botDecision = game.decidirEnvido('real_envido', teamIAEnvido.puntos, game.puntosPartido.jugador - game.puntosPartido.oponente);
-                if (botDecision === 'no') {
-                    await botDelay();
-                    window.audio && window.audio.play('no_quiero');
-                    await window.UI.alert(`🤖 Rival: No quiero.<br>¡Cobrás 2 Pts!`);
-                    logJugada(`🤖 Rival: No quiso el Real Envido (+2 pts para ti)`, 'propio');
-                    game.puntosPartido.jugador += 2;
-                } else if (botDecision === 'falta' || botDecision === 'real') {
-                    await botDelay();
-                    window.audio && window.audio.play('falta_envido');
-                    logJugada(`🤖 Rival: ¡FALTA ENVIDO!`, 'rival');
-                    const respSubaFalta = await window.UI.options(
-                        `🤖 IA te cruzó ¡FALTA ENVIDO!<br><br>Tus puntos: ${teamJGEnvido.puntos}<br>¿Aceptás?`,
-                        [
-                            { label: `¡Quiero! (${ptsFalta} pts)`, value: "quiero", success: true, primary: true },
-                            { label: "No quiero (+5 pts para la IA)", value: "no_quiero", neutral: true }
-                        ],
-                        "Falta Envido"
-                    );
-                    if (respSubaFalta === 'quiero') {
-                        window.audio && window.audio.play('quiero');
-                        if (teamJGEnvido.puntos > teamIAEnvido.puntos || (teamJGEnvido.puntos === teamIAEnvido.puntos && game.manoDelPartido === 'jugador')) {
-                            await window.UI.alert(`¡Ganaste la Falta Envido! (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+${ptsFalta} Pts)`);
-                            logJugada(`¡Ganaste la Falta Envido! (+${ptsFalta} pts)`, 'propio');
-                            game.puntosPartido.jugador += ptsFalta;
-                        } else {
-                            await window.UI.alert(`Perdiste la Falta Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+${ptsFalta} Pts para la IA)`);
-                            logJugada(`Perdiste la Falta Envido (+${ptsFalta} pts IA)`, 'rival');
-                            game.puntosPartido.oponente += ptsFalta;
-                        }
-                    } else {
-                        window.audio && window.audio.play('no_quiero');
-                        await window.UI.alert("No quisiste la Falta Envido. (+5 Pts para la IA)");
-                        logJugada("No quisiste la Falta Envido (+5 pts para la IA)", 'propio');
-                        game.puntosPartido.oponente += 5;
-                    }
-                } else {
-                    await botDelay();
-                    window.audio && window.audio.play('quiero');
-                    await window.UI.alert(`🤖 Rival: ¡QUIERO con ${teamIAEnvido.puntos}!`);
-                    if (teamJGEnvido.puntos > teamIAEnvido.puntos || (teamJGEnvido.puntos === teamIAEnvido.puntos && game.manoDelPartido === 'jugador')) {
-                        await window.UI.alert(`¡Ganaste el Real Envido! (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+5 Pts)`);
-                        logJugada(`¡Ganaste el Real Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos})! (+5 pts)`, 'propio');
-                        game.puntosPartido.jugador += 5;
-                    } else {
-                        await window.UI.alert(`Perdiste el Real Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+5 Pts para la IA)`);
-                        logJugada(`Perdiste el Real Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}). (+5 pts IA)`, 'rival');
-                        game.puntosPartido.oponente += 5;
-                    }
-                }
-            } else if (respJG === 'falta_envido') {
-                window.audio && window.audio.play('falta_envido');
-                logJugada(`🗣️ ¡FALTA ENVIDO!`, 'propio');
-                await window.UI.alert(`🗣️ Tú: ¡FALTA ENVIDO!<br>(Esperando respuesta de la IA...)`);
-                const botDecision = game.decidirEnvido('falta_envido', teamIAEnvido.puntos, game.puntosPartido.jugador - game.puntosPartido.oponente);
-                const ptsNoQuiero = tipoBotToque === 'real_envido' ? 3 : 2;
-                if (botDecision === 'no') {
-                    await botDelay();
-                    window.audio && window.audio.play('no_quiero');
-                    await window.UI.alert(`🤖 Rival: No quiero.<br>¡Cobrás ${ptsNoQuiero} Pts!`);
-                    logJugada(`🤖 Rival: No quiso la Falta Envido (+${ptsNoQuiero} pts para ti)`, 'propio');
-                    game.puntosPartido.jugador += ptsNoQuiero;
-                } else {
-                    await botDelay();
-                    window.audio && window.audio.play('quiero');
-                    await window.UI.alert(`🤖 Rival: ¡QUIERO con ${teamIAEnvido.puntos}!`);
-                    if (teamJGEnvido.puntos > teamIAEnvido.puntos || (teamJGEnvido.puntos === teamIAEnvido.puntos && game.manoDelPartido === 'jugador')) {
-                        await window.UI.alert(`¡Ganaste la Falta Envido! (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+${ptsFalta} Pts)`);
-                        logJugada(`¡Ganaste la Falta Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos})! (+${ptsFalta} pts)`, 'propio');
-                        game.puntosPartido.jugador += ptsFalta;
-                    } else {
-                        await window.UI.alert(`Perdiste la Falta Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}) (+${ptsFalta} Pts para la IA)`);
-                        logJugada(`Perdiste la Falta Envido (${teamJGEnvido.puntos} vs ${teamIAEnvido.puntos}). (+${ptsFalta} pts IA)`, 'rival');
-                        game.puntosPartido.oponente += ptsFalta;
-                    }
-                }
-            }
+            const tipo = (eIA.puntos >= 33 && Math.random() < 0.4) ? 'real_envido' : (eIA.puntos >= 34 && dif < -5 && Math.random() < 0.5) ? 'falta_envido' : 'envido';
+            playAudio(tipo); logJugada(`🤖 Rival: ¡${TOQUE_LABEL[tipo].toUpperCase()}!`, 'rival');
+            await resolverToqueEnvido([tipo], 'oponente');
             if (await verificarLimitesPartido()) return;
-            game.fase = 'truco';
-            renderJuego();
+            game.fase = 'truco'; renderJuego();
+            if (game.rondaTerminada || game.idRonda !== rid) return;
         }
-
-        // Truco si corresponde
-        const puedeCantarTruco = (game.apuestaTruco.turnoCantar === 'ambos' || game.apuestaTruco.turnoCantar === 'oponente');
-        if (puedeCantarTruco && (poderMano > 45 || probBluff) && game.apuestaTruco.estado === 'nada' && Math.random() < 0.6) {
-            window.audio && window.audio.play('truco');
-            const acepta = await window.UI.confirm("🤖 IA: ¡TRUCO, carajo!<br><br>¿Aceptás el reto?");
-            if (acepta) {
-                game.apuestaTruco.valor = 2;
-                game.apuestaTruco.estado = 'truco';
-                game.apuestaTruco.turnoCantar = 'jugador';
-                logJugada("🗣️ Aceptaste el Truco", "propio");
+        if ((game.apuestaTruco.turnoCantar === 'ambos' || game.apuestaTruco.turnoCantar === 'oponente') && (poder > 45 || Math.random() < 0.15) && game.apuestaTruco.estado === 'nada' && Math.random() < 0.6) {
+            playAudio('truco');
+            if (await window.UI.confirm('🤖 IA: ¡TRUCO!<br>¿Aceptás?')) {
+                game.apuestaTruco = { valor: 2, estado: 'truco', turnoCantar: 'jugador' }; logJugada('🗣️ Aceptaste el Truco', 'propio');
             } else {
-                game.puntosPartido.oponente += 1;
-                game.rondaTerminada = true;
-                logJugada("🏳️ Te fuiste al mazo en el Truco", "propio");
-                await window.UI.alert("Te achicaste. (+1 Pt para la IA)");
-                renderJuego();
-                await window.manejarFinDeRondaUI();
-                return;
+                game.puntosPartido.oponente += 1; game.rondaTerminada = true; logJugada('🏳️ Al mazo en el Truco', 'propio');
+                await window.UI.alert('Te achicaste (+1 Pt IA)'); renderJuego(); await window.manejarFinDeRondaUI(); return;
             }
         }
     }
-
-    // Selección de carta
-    let cartaElegida = null;
-    let highestPowerOnTable = -1;
-    let highestSeatOnTable = -1;
-
-    for (let s = 0; s < game.numJugadores; s++) {
-        const c = game.mesaSlots[s];
-        if (c && c.poder > highestPowerOnTable) {
-            highestPowerOnTable = c.poder;
-            highestSeatOnTable = s;
-        }
-    }
-
-    // Cooperación si es el Compañero (Seat 2)
-    if (currentBot.seat === 2 && highestSeatOnTable === 0 && highestPowerOnTable >= 18) {
-        const sorted = [...hand].sort((a, b) => a.poder - b.poder);
-        cartaElegida = sorted[0];
-    } else if (highestPowerOnTable >= 0) {
-        cartaElegida = game.obtenerMejorRespuesta(hand, highestPowerOnTable);
-    } else {
-        const sorted = [...hand].sort((a, b) => b.poder - a.poder);
-        // Táctica de apertura: si empataron en primera (el que gana la 2da gana el partido),
-        // o si el bot perdió la primera baza (debe ganar sí o sí para no perder), sale con su carta más alta
-        const debeAsegurarBaza = (game.registroBazas[0] === 'empate') || 
-            (game.manosGanadas.jugador === 1 && game.manosGanadas.oponente === 0);
-        if (debeAsegurarBaza) {
-            cartaElegida = sorted[0]; // Máximo poder para asegurar
-        } else {
-            cartaElegida = sorted[sorted.length - 1] || sorted[0];
-        }
-    }
-
-    const indexElegido = hand.indexOf(cartaElegida);
-    const cartaJugada = game.jugarCarta(currentBot.seat, indexElegido);
-
-    if (indicator) {
-        indicator.style.display = 'none';
-        indicator.innerText = '';
-    }
-
-    if (cartaJugada) {
-        const nombre = cartaJugada.getNombreCriollo(game.paloMuestra, game.piezasActivas);
-        const emoji = currentBot.seat === 2 ? '🤝' : '🤖';
-        const tipoLog = currentBot.seat === 2 ? 'propio' : 'rival';
-        logJugada(`${emoji} ${currentBot.name} juega ${nombre}`, tipoLog);
-    }
-
+    const elegida = game.elegirCartaBot(seat), jug = elegida ? game.jugarCarta(seat, hand.indexOf(elegida)) : false;
+    if (jug) logJugada(`${seat === 2 ? '🤝' : '🤖'} ${bot.name} juega ${jug.getNombreCriollo(game.paloMuestra, game.piezasActivas)}`, seat === 2 ? 'propio' : 'rival');
     renderJuego();
-
-    const cartasJugadas = game.mesaSlots.filter(c => c !== null);
-    if (cartasJugadas.length === game.numJugadores) {
-        await verificarResolucionMesa();
-    } else if (!game.rondaTerminada && game.turnoSeat !== 0) {
-        setTimeout(async () => { await jugarBot(); }, 600);
-    }
+    if (game.mesaSlots.filter(Boolean).length === game.numJugadores) await verificarResolucionMesa();
+    else if (!game.rondaTerminada && game.turnoSeat !== 0) setTimeout(() => jugarBot(), 600);
 }
 
 async function verificarResolucionMesa() {
-    const cartasJugadas = game.mesaSlots.filter(c => c !== null);
-    if (cartasJugadas.length < game.numJugadores) return;
-    if (window.isResolvingTrick) return;
+    if (game.mesaSlots.filter(Boolean).length < game.numJugadores || window.isResolvingTrick) return;
     window.isResolvingTrick = true;
-
     try {
         await new Promise(r => setTimeout(r, 800));
-    
-    // Identificar carta más alta y jugador ganador de la baza antes de limpiar
-    let maxPoderBaza = -1;
-    let winningCardBaza = null;
-    let winningSeatBaza = -1;
-    for (let s = 0; s < game.numJugadores; s++) {
-        const c = game.mesaSlots[s];
-        if (c && c.poder > maxPoderBaza) {
-            maxPoderBaza = c.poder;
-            winningCardBaza = c;
-            winningSeatBaza = s;
+        let maxP = -1, winC = null, winS = -1;
+        for (let s = 0; s < game.numJugadores; s++) { const c = game.mesaSlots[s]; if (c && c.poder > maxP) { maxP = c.poder; winC = c; winS = s; } }
+        const nomW = winC ? winC.getNombreCriollo(game.paloMuestra, game.piezasActivas) : '', plyW = game.players[winS]?.name || (winS === 0 ? 'TÚ' : 'Rival');
+        const res = game.evaluarMesa(); renderJuego();
+        if (res?.ganadorRonda) {
+            const pts = game.apuestaTruco.valor;
+            if (res.ganadorRonda === 'jugador') { game.puntosPartido.jugador += pts; playAudio('win-baza'); }
+            else { game.puntosPartido.oponente += pts; playAudio('loss'); }
+            if (esRed()) window.sincronizarEstadoMotor?.({ timerStartTime: Date.now() });
+            if (await verificarLimitesPartido()) return;
+            renderJuego(); logJugada(res.ganadorRonda === 'jugador' ? `🔔 ¡Mano nuestra! 🏆 (+${pts} Pts)` : `🔔 Mano para el rival 💀 (+${pts} Pts)`, 'sistema');
+            await window.manejarFinDeRondaUI();
+        } else if (res) {
+            if (res.ganadorMesa !== 'empate' && winC) logJugada(`⚔️ ${plyW} gana baza con ${nomW}`, res.ganadorMesa === 'jugador' ? 'propio' : 'rival');
+            else if (res.ganadorMesa === 'empate') logJugada('⚖️ ¡Baza parda!', 'sistema');
+            if (!esRed() && game.turnoSeat !== 0 && !game.rondaTerminada) setTimeout(() => jugarBot(), 600);
+            else if (game.turnoSeat === 0 && !game.rondaTerminada) window.vibrateAction(100);
         }
-    }
-    const nombreGanadora = winningCardBaza ? winningCardBaza.getNombreCriollo(game.paloMuestra, game.piezasActivas) : '';
-    const jugadorGanador = (game.players && game.players[winningSeatBaza]) ? game.players[winningSeatBaza].name : (winningSeatBaza === 0 ? 'TÚ' : 'Rival');
-
-    const result = game.evaluarMesa();
-    renderJuego(); 
-    
-    if (result && result.ganadorRonda) {
-        let ptsJuego = game.apuestaTruco.valor;
-        if (result.ganadorRonda === 'jugador') {
-            game.puntosPartido.jugador += ptsJuego;
-            window.audio && window.audio.play('win-baza');
-        } else if (result.ganadorRonda === 'oponente') {
-            game.puntosPartido.oponente += ptsJuego;
-            window.audio && window.audio.play('loss');
-        }
-
-        const txt = result.ganadorRonda === 'jugador' ? 
-            `¡Esa mano es nuestra, papá! 🏆 (+${ptsJuego} Pts)` : 
-            (result.ganadorRonda === 'empate' ? `¡Parda! Quedamos feos pa' la foto.<br>Si hubo truco se esfuma.` : `Marcharon al spiedo en esta mano 💀 (+${ptsJuego} Pts)`);
-        
-        if (window.modoJuego === 'multiplayer' && typeof window.sincronizarEstadoMotor === 'function') {
-            window.sincronizarEstadoMotor({ timerStartTime: Date.now() });
-        }
-        
-        if (await verificarLimitesPartido()) return;
-        
-        renderJuego(); 
-        logJugada(`🔔 ${txt.replace(/<br>/g, ' ')}`, 'sistema');
-        
-        await window.manejarFinDeRondaUI();
-    } else {
-        if (result && result.ganadorMesa !== 'empate' && winningCardBaza) {
-            const tipoLog = (result.ganadorMesa === 'jugador') ? 'propio' : 'rival';
-            logJugada(`⚔️ ${jugadorGanador} se lleva la baza con ${nombreGanadora}`, tipoLog);
-        } else if (result && result.ganadorMesa === 'empate') {
-            logJugada(`⚖️ ¡Baza parda (empate)!`, 'sistema');
-        }
-
-        if (window.modoJuego === 'singleplayer' && game.turnoSeat !== 0 && !game.rondaTerminada) {
-            setTimeout(async () => { await jugarBot(); }, 600);
-        } else if (game.turnoSeat === 0 && !game.rondaTerminada) {
-            window.vibrateAction(100);
-        }
-    }
-    } finally {
-        window.isResolvingTrick = false;
-    }
+    } finally { window.isResolvingTrick = false; }
 }
 
-document.getElementById('btn-envido').addEventListener('click', async () => {
+$('btn-envido').addEventListener('click', async () => {
     if (game.manoJugador.length !== 3 || game.envidoCantado || window.isAwaitingStateSync) return;
-    
-    const calcFlor = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador);
-    if (calcFlor.tieneFlor) {
-        await window.UI.alert("🌸 ¡Tenés Flor! En el Truco Uruguayo la Flor es obligatoria y anula el Envido.", "Flor Obligatoria");
-        return;
+    if (game.calcularPuntosEnvidoFlor(miManoIni()).tieneFlor) { await window.UI.alert('🌸 ¡Tenés Flor! Anula el Envido.', 'Flor Obligatoria'); return; }
+    if (game.turnoSeat !== 0) { window.UI.alert('Esperá tu turno para cantar Envido.', 'Aguardá tu turno'); return; }
+    const falta = game.calcPuntosFalta();
+    const opt = await window.UI.options('Elegí tu toque:', [
+        { label: 'Envido (2 pts)', value: 'envido', primary: true },
+        { label: 'Real Envido (3 pts)', value: 'real_envido' },
+        { label: `Falta Envido (${falta} pts)`, value: 'falta_envido', danger: true },
+        { label: 'Cancelar', value: 'cancel', neutral: true }
+    ], 'Toques (Envido)');
+    if (!TOQUE_LABEL[opt]) return;
+    playAudio(opt);
+    if (esRed()) {
+        window.isAwaitingStateSync = true; window.startSyncTimeout(); game.envidoCantado = true;
+        enviarAccionFirebase('canto', { tipo: opt, pts: game.calcularPuntosEnvidoFlor(miManoIni()).puntos, valor_pts: opt === 'real_envido' ? 3 : opt === 'falta_envido' ? falta : 2 });
+        await window.UI.alert(`🗣️ Tú: ¡${TOQUE_LABEL[opt].toUpperCase()}!<br>(Esperando...)`); renderJuego(); return;
     }
-
-    if (game.turno !== 'jugador') {
-        window.UI.alert("¡Pará un cacho! Le toca hablar al rival. Esperá a que hable o tire una carta para mandarle tu Envido.", "Aguardá tu turno");
-        return;
-    }
-    
-    const ptsFalta = game.calcPuntosFalta();
-    const opt = await window.UI.options("Elegí tu toque:", [
-        { label: "Envido (2 pts)", value: "envido", primary: true },
-        { label: "Real Envido (3 pts)", value: "real_envido" },
-        { label: `Falta Envido (${ptsFalta} pts)`, value: "falta_envido", danger: true },
-        { label: "Cancelar", value: "cancel", neutral: true }
-    ], "Toques (Envido)");
-
-    if (opt === "cancel") return;
-
-    let ptsToque = 2;
-    let labelToque = "ENVIDO";
-    let audioKeyToque = "envido";
-    if (opt === "real_envido") { ptsToque = 3; labelToque = "REAL ENVIDO"; audioKeyToque = "real_envido"; }
-    if (opt === "falta_envido") { ptsToque = ptsFalta; labelToque = "FALTA ENVIDO"; audioKeyToque = "falta_envido"; }
-    
-    window.audio && window.audio.play(audioKeyToque);
-
-    if (window.modoJuego === 'multiplayer') {
-        window.isAwaitingStateSync = true;
-        window.startSyncTimeout();
-        game.envidoCantado = true;
-        enviarAccionFirebase('canto', { tipo: opt, pts: game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos, valor_pts: ptsToque });
-        await window.UI.alert(`🗣️ Tú: ¡${labelToque}!<br>(Esperando respuesta del rival...)`);
-        renderJuego();
-        return;
-    }
-    
-    // Si llegó hasta acá es porque ninguno tiene Flor (la Flor ya fue resuelta automáticamente al inicio)
-    // Doble chequeo de seguridad: si por alguna razón el rival tiene Flor, el sistema lo maneja
-    const oponenteTieneFlor = game.calcularPuntosEnvidoFlor(game.manoInicialOponente || game.manoOponente).tieneFlor;
-    if (oponenteTieneFlor) {
-        await window.UI.alert(`🛑 El rival tiene Flor — el Envido queda anulado automáticamente.<br>La IA ya cobró sus 3 pts de Flor.`);
-        game.envidoCantado = true;
-        game.fase = 'truco';
-        renderJuego();
-        return;
-    }
-
-    game.envidoCantado = true;
-    const team0Envido = (typeof game.calcularMejorEnvidoEquipo === 'function') 
-        ? game.calcularMejorEnvidoEquipo(0) 
-        : { puntos: game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos };
-    const team1Envido = (typeof game.calcularMejorEnvidoEquipo === 'function') 
-        ? game.calcularMejorEnvidoEquipo(1) 
-        : { puntos: game.calcularPuntosEnvidoFlor(game.manoInicialOponente || game.manoOponente).puntos };
-
-    const tusPtos = team0Envido.puntos;
-    const misPtos = team1Envido.puntos;
-    
-    // Bot táctico: Evalúa respuesta centralizada mediante GameStateManager
-    const diferencia = game.puntosPartido.jugador - game.puntosPartido.oponente;
-    const botCantoRelleno = game.decidirEnvido(opt, misPtos, diferencia);
-
-    if (botCantoRelleno === 'no') {
-        await botDelay();
-        window.audio && window.audio.play('no_quiero');
-        await window.UI.alert(`🗣️ Tú: ¡${labelToque}!<br>🤖 Rival: No quiero.`);
-        logJugada(`🤖 Rival: No quiero (+1 pt para ti)`, 'rival');
-        game.puntosPartido.jugador += 1; 
-    } else if (botCantoRelleno === 'real' || botCantoRelleno === 'falta') {
-        // REVIRE DE LA IA
-        await botDelay();
-        if (opt === 'real_envido' || botCantoRelleno === 'falta') {
-            // Revire con FALTA ENVIDO sobre Real Envido o Envido
-            window.audio && window.audio.play('falta_envido');
-            await window.UI.alert(`🗣️ Tú: ¡${labelToque}!<br>🤖 Rival: ¡FALTA ENVIDO!`);
-            logJugada(`🤖 Rival: ¡FALTA ENVIDO!`, 'rival');
-            const ptsAlRechazar = opt === 'real_envido' ? 3 : 2;
-            const respFalta = await window.UI.options(
-                `🤖 IA te cruzó ¡FALTA ENVIDO!<br><br>Tus puntos: ${tusPtos}<br>¿Qué respondes?`,
-                [
-                    { label: `¡Quiero! (${ptsFalta} pts en juego)`, value: "quiero", success: true, primary: true },
-                    { label: `No quiero (+${ptsAlRechazar} pts para la IA)`, value: "no_quiero", neutral: true }
-                ],
-                "Falta Envido"
-            );
-            if (respFalta === 'quiero') {
-                window.audio && window.audio.play('quiero');
-                game.recordarPuntosRival(tusPtos, false);
-                game.analizarBluff(tusPtos, true);
-                window.shakeCards();
-                await window.UI.alert(`🤖 IA muestra: ${misPtos} pts.`);
-                if (tusPtos > misPtos || (tusPtos === misPtos && game.manoDelPartido === 'jugador')) {
-                    await window.UI.alert(`¡Tus ${tusPtos} le ganaron a sus ${misPtos}!<br>¡Cobrás ${ptsFalta} Pts!`);
-                    logJugada(`¡Ganaste la Falta Envido (${tusPtos} vs ${misPtos})! (+${ptsFalta} pts)`, 'propio');
-                    game.puntosPartido.jugador += ptsFalta;
-                } else {
-                    await window.UI.alert(`¡La IA te durmió con ${misPtos} pts!<br>IA cobra ${ptsFalta} Pts.`);
-                    logJugada(`Perdiste la Falta Envido (${tusPtos} vs ${misPtos}). (+${ptsFalta} pts IA)`, 'rival');
-                    game.puntosPartido.oponente += ptsFalta;
-                }
-            } else {
-                window.audio && window.audio.play('no_quiero');
-                await window.UI.alert(`No quisiste la Falta Envido. (+${ptsAlRechazar} Pts para la IA)`);
-                logJugada(`No quisiste la Falta Envido (+${ptsAlRechazar} pts para la IA)`, 'propio');
-                game.puntosPartido.oponente += ptsAlRechazar;
-            }
-        } else {
-            // Revire con REAL ENVIDO sobre Envido
-            window.audio && window.audio.play('real_envido');
-            await window.UI.alert(`🗣️ Tú: ¡${labelToque}!<br>🤖 Rival: ¡REAL ENVIDO!`);
-            logJugada(`🤖 Rival: ¡REAL ENVIDO!`, 'rival');
-            const respReal = await window.UI.options(
-                `🤖 IA te cruzó REAL ENVIDO.<br><br>Tus puntos: ${tusPtos}<br>¿Qué respondes?`,
-                [
-                    { label: "¡Quiero! (5 pts en juego)", value: "quiero", success: true, primary: true },
-                    { label: "No quiero (+2 pts para la IA)", value: "no_quiero", neutral: true },
-                    { label: `¡Falta Envido! (${ptsFalta} pts)`, value: "falta_envido", danger: true }
-                ],
-                "Real Envido"
-            );
-            if (respReal === 'falta_envido') {
-                window.audio && window.audio.play('falta_envido');
-                logJugada(`🗣️ ¡FALTA ENVIDO!`, 'propio');
-                await window.UI.alert(`🗣️ Tú: ¡FALTA ENVIDO!<br>(Esperando respuesta de la IA...)`);
-                const botAceptaFalta = game.decidirEnvido('falta_envido', misPtos, diferencia);
-                if (botAceptaFalta === 'si') {
-                    await botDelay();
-                    window.audio && window.audio.play('quiero');
-                    window.shakeCards();
-                    await window.UI.alert(`🤖 Rival: ¡QUIERO con ${misPtos}!`);
-                    if (tusPtos > misPtos || (tusPtos === misPtos && game.manoDelPartido === 'jugador')) {
-                        await window.UI.alert(`¡Tus ${tusPtos} le ganaron a sus ${misPtos}!<br>¡Cobrás ${ptsFalta} Pts!`);
-                        logJugada(`¡Ganaste la Falta Envido (${tusPtos} vs ${misPtos})! (+${ptsFalta} pts)`, 'propio');
-                        game.puntosPartido.jugador += ptsFalta;
-                    } else {
-                        await window.UI.alert(`¡La IA te durmió con ${misPtos} pts!<br>IA cobra ${ptsFalta} Pts.`);
-                        logJugada(`Perdiste la Falta Envido (${tusPtos} vs ${misPtos}). (+${ptsFalta} pts IA)`, 'rival');
-                        game.puntosPartido.oponente += ptsFalta;
-                    }
-                } else {
-                    await botDelay();
-                    window.audio && window.audio.play('no_quiero');
-                    await window.UI.alert(`🤖 Rival: No quiero.<br>¡Cobrás 5 Pts!`);
-                    logJugada(`🤖 Rival: No quiso la Falta Envido (+5 pts para ti)`, 'propio');
-                    game.puntosPartido.jugador += 5;
-                }
-            } else if (respReal === 'quiero') {
-                game.recordarPuntosRival(tusPtos, false);
-                game.analizarBluff(tusPtos, true);
-                window.shakeCards();
-                await window.UI.alert(`🤖 IA muestra: ${misPtos} pts.`);
-                if (tusPtos > misPtos || (tusPtos === misPtos && game.manoDelPartido === 'jugador')) {
-                    await window.UI.alert(`¡Tus ${tusPtos} le ganaron! (+5 pts)`);
-                    logJugada(`¡Ganaste el Real Envido (${tusPtos} vs ${misPtos})! (+5 pts)`, 'propio');
-                    game.puntosPartido.jugador += 5;
-                } else {
-                    await window.UI.alert(`¡La IA te durmió con ${misPtos}! (+5 pts)`);
-                    logJugada(`Perdiste el Real Envido (${tusPtos} vs ${misPtos}). (+5 pts IA)`, 'rival');
-                    game.puntosPartido.oponente += 5;
-                }
-            } else {
-                await window.UI.alert("No quisiste el Real Envido. (+2 Pts para la IA)");
-                logJugada("No quisiste el Real Envido (+2 pts para la IA)", 'propio');
-                game.puntosPartido.oponente += 2; 
-            }
-        }
-    } else {
-        game.recordarPuntosRival(tusPtos, false);
-        game.analizarBluff(tusPtos, true);
-        window.vibrateAction(200);
-        window.shakeCards();
-        await botDelay();
-        window.audio && window.audio.play('quiero');
-        await window.UI.alert(`🗣️ Tú: ¡${labelToque}!<br>🤖 Rival: ¡QUIERO con ${misPtos}!`);
-        if (tusPtos > misPtos || (tusPtos === misPtos && game.manoDelPartido === 'jugador')) {
-            await window.UI.alert(`Tus ${tusPtos} le ganaron a sus ${misPtos}.<br>¡Cobrás ${ptsToque} Pts!`);
-            logJugada(`¡Ganaste el ${labelToque} (${tusPtos} vs ${misPtos})! (+${ptsToque} pts)`, 'propio');
-            game.puntosPartido.jugador += ptsToque;
-        } else {
-            await window.UI.alert(`Sus ${misPtos} te durmieron (Tú tenías ${tusPtos}).<br>IA cobra ${ptsToque} Pts.`);
-            logJugada(`Perdiste el ${labelToque} (${tusPtos} vs ${misPtos}). (+${ptsToque} pts IA)`, 'rival');
-            game.puntosPartido.oponente += ptsToque;
-        }
-    }
-
-    if(await verificarLimitesPartido()) return;
-    game.fase = 'truco'; 
-    renderJuego();
+    if (game.calcularMejorEnvidoEquipo(1).tieneFlor) { await window.UI.alert('🛑 El rival tiene Flor.'); game.envidoCantado = true; game.fase = 'truco'; renderJuego(); return; }
+    game.envidoCantado = true; await resolverToqueEnvido([opt], 'jugador');
+    if (await verificarLimitesPartido()) return;
+    game.fase = 'truco'; renderJuego();
 });
 
-document.getElementById('btn-flor').addEventListener('click', async () => {
+$('btn-flor').addEventListener('click', async () => {
     if (game.manoJugador.length !== 3 || game.envidoCantado || window.isAwaitingStateSync || window.florResuelta) return;
-    
-    // FLOR
-    window.audio && window.audio.play('flor');
-    if (window.modoJuego === 'multiplayer') {
-        window.isAwaitingStateSync = true;
-        window.startSyncTimeout();
-        game.envidoCantado = true;
-        enviarAccionFirebase('accion', { tipo: 'canta_flor', pts: game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos });
-        await window.UI.alert("🗣️ Tú: ¡Flor!<br>(Esperando para ver si el rival cruza otra Flor por red...)");
-        game.fase = 'truco';
-        renderJuego();
-        return;
+    playAudio('flor');
+    if (esRed()) {
+        window.isAwaitingStateSync = true; window.startSyncTimeout(); game.envidoCantado = true;
+        enviarAccionFirebase('accion', { tipo: 'canta_flor', pts: game.calcularPuntosEnvidoFlor(miManoIni()).puntos });
+        await window.UI.alert('🗣️ Tú: ¡Flor!<br>(Esperando...)'); game.fase = 'truco'; renderJuego(); return;
     }
-
-    window.florResuelta = true;
-    game.envidoCantado = true;
-    
-    const opFlor = game.calcularPuntosEnvidoFlor(game.manoInicialOponente || game.manoOponente).tieneFlor;
-    
-    if (opFlor) {
-        const misPtos = game.calcularPuntosEnvidoFlor(game.manoInicialOponente || game.manoOponente).puntos;
-        const tusPtos = game.calcularPuntosEnvidoFlor(game.manoInicialJugador || game.manoJugador).puntos;
-        
-        await botDelay();
-        const contraFlor = await window.UI.confirm(`🗣️ Tú: ¡Flor!<br>🤖 Rival: ¡Con Flor me achico! (También tiene Flor).<br><br>¿Te le animás a gritarle CONTRA FLOR AL RESTO?`, "Choque de Flores");
-        if (contraFlor) {
-            window.shakeCards();
-            await window.UI.alert(`🗣️ Tú: ¡CONTRA FLOR AL RESTO, che!<br>🤖 Rival: ...Quiero vale.`);
-            let lider = Math.max(game.puntosPartido.jugador, game.puntosPartido.oponente);
-            let premio = game.config.limitePuntos - lider; 
-            
-            let texto = `Tus ${tusPtos} de Flor contra sus ${misPtos} de Flor...<br><br>`;
-            if (tusPtos > misPtos || (tusPtos === misPtos && game.manoDelPartido === 'jugador')) {
-                await window.UI.alert(texto + `¡Tu Flor lo dejó pagando! (+${premio} Pts)`);
-                game.puntosPartido.jugador += premio;
-            } else {
-                await window.UI.alert(texto + `¡La Flor de la máquina te partió al medio! (+${premio} Pts pa' la IA)`);
-                game.puntosPartido.oponente += premio;
-            }
-        } else {
-            let texto = `Tus ${tusPtos} de Flor contra sus ${misPtos} de Flor...<br><br>`;
-            await window.UI.alert(texto + `Nadie agitó Contra Flor. Cada uno cobra 3 pts.`);
-            game.puntosPartido.jugador += 3;
-            game.puntosPartido.oponente += 3;
-        }
-    } else {
-        await window.UI.alert("🗣️ Tú: ¡Flor!<br>🤖 Rival: ¡Esa Flor es tuya tigre!<br>(Oponente no tiene y cobrás 3 pts limpitos).");
-        game.puntosPartido.jugador += 3;
-    }
-
-    if(await verificarLimitesPartido()) return;
-    game.fase = 'truco'; 
-    renderJuego();
+    window.florResuelta = true; game.envidoCantado = true;
+    const e0 = game.calcularMejorEnvidoEquipo(0), e1 = game.calcularMejorEnvidoEquipo(1);
+    if (e1.tieneFlor) { await botDelay(); await resolverChoqueFlores(e0.puntos, game.config.nombreJugador, 1, e1.puntos, game.config.nombreOponente, 1, true); }
+    else { game.puntosPartido.jugador += 3; await window.UI.alert('🗣️ Tú: ¡Flor! (+3 pts).'); }
+    if (await verificarLimitesPartido()) return;
+    game.fase = 'truco'; renderJuego();
 });
 
-// Reset del flag de Flor y reinicio del Historial de Mano en cada nueva ronda
-const _origIniciarRonda = game.iniciarRonda.bind(game);
-game.iniciarRonda = function(...args) {
-    window.florResuelta = false;
-    _florCheckScheduled = false;
-    const res = _origIniciarRonda(...args);
-    if (window.ChatManager && typeof window.ChatManager.reiniciarHistorialMano === 'function') {
-        window.ChatManager.reiniciarHistorialMano(game.muestra);
+const _origIniciar = game.iniciarRonda.bind(game);
+game.iniciarRonda = function (...a) { window.florResuelta = false; const r = _origIniciar(...a); window.ChatManager?.reiniciarHistorialMano?.(game.muestra); return r; };
+
+$('btn-truco').addEventListener('click', async () => {
+    if (game.apuestaTruco.turnoCantar === 'oponente' || window.isAwaitingStateSync) { if (!window.isAwaitingStateSync) await window.UI.alert('El rival tiene el control del Truco.'); return; }
+    const step = { nada: ['Truco', 2, 'truco'], truco: ['Retruco', 3, 'retruco'], retruco: ['Vale Cuatro', 4, 'vale4'] }[game.apuestaTruco.estado];
+    if (!step) { await window.UI.alert('No hay más que Vale 4.'); return; }
+    const [canto, sigVal, sigNiv] = step; playAudio(sigNiv === 'vale4' ? 'vale_4' : sigNiv);
+    if (esRed()) {
+        window.isAwaitingStateSync = true; window.startSyncTimeout();
+        enviarAccionFirebase('canto', { tipo: 'truco', nivel: game.apuestaTruco.estado, sigValor: sigVal, sigNivel: sigNiv, canto });
+        await window.UI.alert(`🗣️ Tú: ¡${canto}!<br>(Esperando...)`); game.apuestaTruco.turnoCantar = 'oponente'; game.fase = 'truco'; renderJuego(); return;
     }
-    return res;
-};
-
-document.getElementById('btn-truco').addEventListener('click', async () => {
-    if (game.apuestaTruco.turnoCantar === 'oponente' || window.isAwaitingStateSync) {
-        if (!window.isAwaitingStateSync) await window.UI.alert("El rival tiene el control ahora. Solo él puede subirle el tono al Truco.");
-        return;
-    }
-
-    let p = game.apuestaTruco;
-    let canto = '';
-    let sigValor = 0;
-    let sigNivel = '';
-    
-    if (p.estado === 'nada') { canto = 'Truco'; sigValor = 2; sigNivel = 'truco'; }
-    else if (p.estado === 'truco') { canto = 'Retruco'; sigValor = 3; sigNivel = 'retruco'; }
-    else if (p.estado === 'retruco') { canto = 'Vale Cuatro'; sigValor = 4; sigNivel = 'vale4'; }
-    else { await window.UI.alert("Ya están en las nubes, no hay más que Vale 4."); return; }
-
-    if (window.modoJuego === 'multiplayer') {
-        window.isAwaitingStateSync = true;
-        window.startSyncTimeout();
-        window.audio && window.audio.play(sigNivel === 'vale4' ? 'vale_4' : sigNivel);
-        enviarAccionFirebase('canto', { tipo: 'truco', nivel: p.estado, sigValor: sigValor, sigNivel: sigNivel, canto: canto });
-        await window.UI.alert(`🗣️ Tú: ¡${canto}!<br>(Esperando respuesta por la red...)`);
-        game.apuestaTruco.turnoCantar = 'oponente';
-        game.fase = 'truco';
-        renderJuego();
-        return;
-    }
-    
-    window.audio && window.audio.play(sigNivel === 'vale4' ? 'vale_4' : sigNivel);
-
-    // IA mejorada: Evalúa si quiere, se va al mazo o CANTA RETRUCO
     game.registrarAccionRival('canto', 'truco');
-
-    if (game.manoOponente.length === 3 && !game.envidoCantado) {
-        const objIA = game.calcularPuntosEnvidoFlor(game.manoInicialOponente || game.manoOponente);
-        if (objIA.tieneFlor) {
-            await window.UI.alert(`🗣️ Tú: ¡${canto}!<br>🤖 Rival: ¡Tengo FLOR! (+3 pts para la IA). Ahora responde a tu Truco...`);
-            game.puntosPartido.oponente += 3;
-            game.envidoCantado = true;
-            game.fase = 'truco';
-            if (await verificarLimitesPartido()) return;
-            renderJuego();
-        }
+    if (game.manoOponente.length === 3 && !game.envidoCantado && game.calcularMejorEnvidoEquipo(1).tieneFlor) {
+        game.puntosPartido.oponente += 3; game.envidoCantado = true; game.fase = 'truco';
+        await window.UI.alert(`🤖 Rival: ¡Tengo FLOR! (+3 pts IA). Ahora responde a tu ${canto}...`);
+        if (await verificarLimitesPartido()) return; renderJuego();
     }
-
-    const poderMano = game.evaluarPoderMano(game.manoOponente);
-    const rivalEsMentiroso = game.perfilRival.bluffsDetectados > 1;
-    const sospechaRapidez = (window.lastPlayerPlayTime && (Date.now() - window.lastPlayerPlayTime < 1500)) ? 10 : 0;
-
-    const decision = game.decidirTruco(poderMano, rivalEsMentiroso, sospechaRapidez); 
-
-    if (decision === 'voto' && sigNivel !== 'vale4') {
-        const nextCanto = sigNivel === 'truco' ? 'RETRUCO' : (sigNivel === 'retruco' ? 'VALE 4' : '');
-        const nextVal = sigNivel === 'truco' ? 3 : 4;
-        const nextTarget = sigNivel === 'truco' ? 'retruco' : 'vale4';
-
-        await botDelay();
-        window.audio && window.audio.play(nextTarget === 'vale4' ? 'vale_4' : nextTarget);
-        await window.UI.alert(`🗣️ Tú: ¡${canto}!<br>🤖 Rival: ¡${nextCanto}! (Se agrandó el bot)`);
-        const quiereSuba = await window.UI.confirm(`🤖 IA te cruzó ${nextCanto}.<br>¿Te la aguantás? (${nextVal} pts en juego)`);
-        if (quiereSuba) {
-            window.shakeCards();
-            game.apuestaTruco.valor = nextVal;
-            game.apuestaTruco.estado = nextTarget;
-            game.apuestaTruco.turnoCantar = 'jugador'; 
-            
-            const btn = document.getElementById('btn-truco');
-            if (btn) {
-                if (nextTarget === 'retruco') btn.innerText = "Gritar Vale 4";
-                else if (nextTarget === 'vale4') btn.innerText = "Vale 4 en Juego";
-            }
-            game.fase = 'truco';
-            renderJuego();
-        } else {
-            game.puntosPartido.oponente += (nextVal - 1);
-            game.rondaTerminada = true;
-            renderJuego();
-            await window.manejarFinDeRondaUI();
-            return;
-        }
-    } else if (decision === 'si') {
-        window.shakeCards();
-        await botDelay();
-        window.audio && window.audio.play('quiero');
-        await window.UI.alert(`🗣️ Tú: ¡Canto ${canto}!<br>🤖 Rival: ¡QUIERO!`);
-        game.apuestaTruco.valor = sigValor;
-        game.apuestaTruco.estado = sigNivel;
-        game.apuestaTruco.turnoCantar = 'oponente'; 
-        
-        const btn = document.getElementById('btn-truco');
-        if (btn) {
-            if (sigNivel === 'truco') btn.innerText = "Gritar Retruco";
-            else if (sigNivel === 'retruco') btn.innerText = "Gritar Vale 4";
-            else if (sigNivel === 'vale4') btn.innerText = "Vale 4 en Juego";
-        }
-        
-        game.fase = 'truco'; 
-        renderJuego();
+    const sosp = (window.lastPlayerPlayTime && (Date.now() - window.lastPlayerPlayTime < 1500)) ? 10 : 0;
+    const acc = GameStateManager.resolverRespuestaTruco(game.decidirTruco(game.evaluarPoderMano(game.manoOponente), game.perfilRival.bluffsDetectados > 1, sosp), sigNiv);
+    await botDelay();
+    if (acc === 'voto') {
+        const nC = sigNiv === 'truco' ? 'RETRUCO' : 'VALE 4', nV = sigNiv === 'truco' ? 3 : 4, nT = sigNiv === 'truco' ? 'retruco' : 'vale4';
+        playAudio(nT === 'vale4' ? 'vale_4' : nT);
+        if (await window.UI.confirm(`🤖 IA: ¡${nC}! (${nV} pts)<br>¿Querés?`)) {
+            window.shakeCards(); game.apuestaTruco = { valor: nV, estado: nT, turnoCantar: 'jugador' }; game.fase = 'truco'; renderJuego();
+        } else { game.puntosPartido.oponente += (nV - 1); game.rondaTerminada = true; renderJuego(); await window.manejarFinDeRondaUI(); }
+    } else if (acc === 'si') {
+        window.shakeCards(); playAudio('quiero'); await window.UI.alert(`🤖 Rival: ¡QUIERO!`);
+        game.apuestaTruco = { valor: sigVal, estado: sigNiv, turnoCantar: 'oponente' }; game.fase = 'truco'; renderJuego();
     } else {
-        await botDelay();
-        window.audio && window.audio.play('no_quiero');
-        await window.UI.alert(`🗣️ Tú: ¡Canto ${canto}!<br>🤖 Rival: Son buenas, me voy al mazo.`);
-        game.puntosPartido.jugador += game.apuestaTruco.valor; 
-        game.rondaTerminada = true;
-        renderJuego();
-        await window.manejarFinDeRondaUI();
+        playAudio('no_quiero'); game.puntosPartido.jugador += game.apuestaTruco.valor; game.rondaTerminada = true;
+        await window.UI.alert('🤖 Rival: Son buenas, me voy al mazo.'); renderJuego(); await window.manejarFinDeRondaUI();
     }
 });
 
-document.getElementById('btn-mazo').addEventListener('click', async () => {
-    if (game.rondaTerminada) return;
-    
-    const meMazo = await window.UI.confirm("¿Te achicás al mazo y le regalás la mano al rival, bo?");
-    if (meMazo) {
-        window.audio && window.audio.play('mazo');
-        game.rondaTerminada = true;
-        
-        let ptsCastigo = 1;
-        let razon = "te fuiste porque pintó fea";
-        if (game.manoJugador.length === 3) {
-            ptsCastigo = 2; // Irse en primera sin tirar da 2 puntos
-            razon = "te fuiste corriendo sin tirar ni una";
-        }
-        
-        // Si ya hay una apuesta de Truco en juego, el castigo mínimo es el valor de la apuesta
-        if (game.apuestaTruco.valor > ptsCastigo) {
-            ptsCastigo = game.apuestaTruco.valor;
-            razon = "te achicaste con el truco cantado";
-        }
-        
-        if (window.modoJuego === 'multiplayer') {
-            game.puntosPartido.oponente += ptsCastigo; 
-            enviarAccionFirebase('accion', { tipo: 'mazo', cost: ptsCastigo });
-            await window.UI.alert(`Te achicaste al mazo 🏳️. +${ptsCastigo} Pts pal Oponente por red.`);
-            if(await verificarLimitesPartido()) return;
-            if (miRol === 'creador') sincronizarEstadoMotor();
-            renderJuego();
-            await window.manejarFinDeRondaUI();
-            return;
-        }
-
-        game.puntosPartido.oponente += ptsCastigo; 
-        
-        await window.UI.alert(`Te achicaste al mazo 🏳️.<br>+${ptsCastigo} Pts pal Oponente (${razon}).`);
-        
-        if(await verificarLimitesPartido()) return;
-        renderJuego();
-        await window.manejarFinDeRondaUI();
-    }
+$('btn-mazo').addEventListener('click', async () => {
+    if (game.rondaTerminada || !(await window.UI.confirm('¿Te achicás al mazo?'))) return;
+    playAudio('mazo'); game.rondaTerminada = true;
+    const pts = GameStateManager.calcularCastigoMazo(game.manoJugador.length, game.envidoCantado, game.apuestaTruco.valor);
+    game.puntosPartido.oponente += pts;
+    if (esRed()) enviarAccionFirebase('accion', { tipo: 'mazo', cost: pts });
+    await window.UI.alert(`Al mazo 🏳️. +${pts} Pts pal rival.`);
+    if (await verificarLimitesPartido()) return;
+    if (esRed() && typeof miRol !== 'undefined' && miRol === 'creador') sincronizarEstadoMotor();
+    renderJuego(); await window.manejarFinDeRondaUI();
 });
 
-document.getElementById('btn-repartir').addEventListener('click', () => {
-    if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-    const btnTruco = document.getElementById('btn-truco');
-    if (btnTruco) btnTruco.innerText = "¡TRUCO!";
-    
-    // GUARD CRÍTICO: Si el juego no está iniciado, o ya terminó el partido, o la ronda NO terminó, abortar
-    if (!game || !game.partidoIniciado || game.partidoFinalizado || !game.rondaTerminada) {
-        return;
-    }
-    
-    if (window.modoJuego === 'multiplayer') {
-        if (typeof miRol !== 'undefined' && miRol === 'invitado') {
-            enviarAccionFirebase('accion', { tipo: 'repartir' });
-            logJugada("⏳ Tú mezclas el mazo...", 'sistema');
-            return;
-        } else {
-            game.iniciarRonda();
-            sincronizarEstadoMotor();
-            window.animarReparto();
-        }
-    } else {
-        // Singleplayer: la animación de reparto maneja todo el flujo
-        game.iniciarRonda();
-        window.animarReparto();
-    }
+$('btn-repartir').addEventListener('click', () => {
+    window.ocultarBotonRepartir();
+    const bt = $('btn-truco'); if (bt) bt.innerText = '¡TRUCO!';
+    if (!GameStateManager.debeMostrarRepartir(game)) return;
+    if (esRed() && typeof miRol !== 'undefined' && miRol === 'invitado') { enviarAccionFirebase('accion', { tipo: 'repartir' }); logJugada('⏳ Mezclando...', 'sistema'); return; }
+    game.iniciarRonda(); if (esRed()) sincronizarEstadoMotor(); window.animarReparto();
 });
 
-// Control del Menú Hamburguesa Superior Derecho
-window.toggleMenuHamburguesa = function(force) {
-    const dropdown = document.getElementById('menu-hamburguesa-dropdown');
-    if (!dropdown) return;
-    const isCurrentlyOpen = dropdown.style.display === 'flex';
-    const newState = (typeof force === 'boolean') ? force : !isCurrentlyOpen;
-    dropdown.style.display = newState ? 'flex' : 'none';
+window.toggleMenuHamburguesa = function (force) {
+    const dd = $('menu-hamburguesa-dropdown'); if (!dd) return;
+    dd.style.display = (typeof force === 'boolean' ? force : dd.style.display !== 'flex') ? 'flex' : 'none';
+    setDisp('btn-menu-abandonar', esRed() ? 'flex' : 'none');
+};
+document.addEventListener('click', e => { if (!$('contenedor-menu-hamburguesa')?.contains(e.target)) window.toggleMenuHamburguesa(false); });
 
-    // Mostrar u ocultar botón de Salir de Sala según el modo de juego
-    const btnSalir = document.getElementById('btn-menu-abandonar');
-    if (btnSalir) {
-        btnSalir.style.display = (window.modoJuego === 'multiplayer') ? 'flex' : 'none';
-    }
+const toggleStaticModal = (k, show) => { setDisp('modal-' + k, show ? 'block' : 'none'); setDisp('overlay-' + k, show ? 'block' : 'none'); };
+['senas', 'reglamento', 'jerarquia'].forEach(k => { $('btn-cerrar-' + k)?.addEventListener('click', () => toggleStaticModal(k, false)); $('overlay-' + k)?.addEventListener('click', () => toggleStaticModal(k, false)); });
+$('btn-senas').addEventListener('click', () => { window.toggleMenuHamburguesa(false); toggleStaticModal('senas', true); });
+$('btn-ver-reglamento').addEventListener('click', () => { toggleStaticModal('senas', false); toggleStaticModal('reglamento', true); });
+$('btn-ver-jerarquia').addEventListener('click', () => { toggleStaticModal('senas', false); toggleStaticModal('jerarquia', true); });
+
+window.manejarFinDeRondaUI = async function () {
+    if (!GameStateManager.debeMostrarRepartir(game) || await verificarLimitesPartido()) { window.ocultarBotonRepartir(); return; }
+    window.ocultarBotonRepartir();
+    const btn = $('btn-repartir'); if (!btn) return;
+    if (esRed() && game.manoDelPartido !== 'jugador') { if ($('modal-custom')?.style.display !== 'block') logJugada('⏳ Esperando reparto del rival...', 'sistema'); return; }
+    let cnt = esRed() ? 5 : 3;
+    _repHidden = false; btn.style.display = 'block'; btn.innerText = `🃏 Siguiente Mano (${cnt}s)`;
+    autoRepartirInterval = setInterval(() => {
+        if (--cnt <= 0) { window.ocultarBotonRepartir(); if (game.rondaTerminada && !game.partidoFinalizado) { if (esRed()) btn.click(); else { game.iniciarRonda(); window.animarReparto(); } } }
+        else btn.innerText = `🃏 Siguiente Mano (${cnt}s)`;
+    }, 1000);
 };
 
-// Cerrar el menú hamburguesa al hacer clic fuera del contenedor
-document.addEventListener('click', (e) => {
-    const contenedor = document.getElementById('contenedor-menu-hamburguesa');
-    if (contenedor && !contenedor.contains(e.target)) {
-        window.toggleMenuHamburguesa(false);
-    }
-});
-
-document.getElementById('btn-senas').addEventListener('click', () => {
-    window.toggleMenuHamburguesa(false);
-    document.getElementById('modal-senas').style.display = 'block';
-    document.getElementById('overlay-senas').style.display = 'block';
-});
-document.getElementById('btn-cerrar-senas').addEventListener('click', () => {
-    document.getElementById('modal-senas').style.display = 'none';
-    document.getElementById('overlay-senas').style.display = 'none';
-});
-document.getElementById('overlay-senas').addEventListener('click', () => {
-    document.getElementById('modal-senas').style.display = 'none';
-    document.getElementById('overlay-senas').style.display = 'none';
-});
-
-// Reglamento
-document.getElementById('btn-ver-reglamento').addEventListener('click', () => {
-    document.getElementById('modal-senas').style.display = 'none';
-    document.getElementById('overlay-senas').style.display = 'none';
-    document.getElementById('modal-reglamento').style.display = 'block';
-    document.getElementById('overlay-reglamento').style.display = 'block';
-});
-document.getElementById('btn-cerrar-reglamento').addEventListener('click', () => {
-    document.getElementById('modal-reglamento').style.display = 'none';
-    document.getElementById('overlay-reglamento').style.display = 'none';
-});
-document.getElementById('overlay-reglamento').addEventListener('click', () => {
-    document.getElementById('modal-reglamento').style.display = 'none';
-    document.getElementById('overlay-reglamento').style.display = 'none';
-});
-
-// Jerarquia
-document.getElementById('btn-ver-jerarquia').addEventListener('click', () => {
-    document.getElementById('modal-senas').style.display = 'none';
-    document.getElementById('overlay-senas').style.display = 'none';
-    document.getElementById('modal-jerarquia').style.display = 'block';
-    document.getElementById('overlay-jerarquia').style.display = 'block';
-});
-document.getElementById('btn-cerrar-jerarquia').addEventListener('click', () => {
-    document.getElementById('modal-jerarquia').style.display = 'none';
-    document.getElementById('overlay-jerarquia').style.display = 'none';
-});
-document.getElementById('overlay-jerarquia').addEventListener('click', () => {
-    document.getElementById('modal-jerarquia').style.display = 'none';
-    document.getElementById('overlay-jerarquia').style.display = 'none';
-});
-
-window.manejarFinDeRondaUI = async function() {
-    // GUARD: Si el juego no está iniciado, o ya finalizó, o la ronda NO terminó, ocultar botón y abortar
-    if (!game || !game.partidoIniciado || game.partidoFinalizado || !game.rondaTerminada) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        return;
-    }
-
-    if (await verificarLimitesPartido()) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        return; // Si terminó el partido
-    }
-    
-    if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-    
-    const btn = document.getElementById('btn-repartir');
-    if (!btn) return;
-    
-    if (window.modoJuego === 'multiplayer') {
-        const yoRepartoProxima = (game.manoDelPartido === 'jugador');
-        if (yoRepartoProxima) {
-            btn.style.display = 'block';
-            let count = 5;
-            btn.innerText = `🃏 Siguiente Mano (${count}s)`;
-            
-            autoRepartirInterval = setInterval(() => {
-                count--;
-                if (count <= 0) {
-                    if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-                    if (game && game.rondaTerminada && !game.partidoFinalizado) {
-                        btn.click();
-                    }
-                } else {
-                    btn.innerText = `🃏 Siguiente Mano (${count}s)`;
-                }
-            }, 1000);
-        } else {
-            btn.style.display = 'none';
-            if (document.getElementById('modal-custom').style.display !== 'block') {
-                logJugada("⏳ Esperando a que el rival reparta las cartas...", 'sistema');
-            }
-        }
-    } else {
-        // Singleplayer: cuenta regresiva de 3s con botón visible para que el usuario pueda avanzar de inmediato o esperar
-        btn.style.display = 'block';
-        let count = 3;
-        btn.innerText = `🃏 Siguiente Mano (${count}s)`;
-        
-        autoRepartirInterval = setInterval(() => {
-            count--;
-            if (count <= 0) {
-                if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-                if (game && game.rondaTerminada && !game.partidoFinalizado) {
-                    game.iniciarRonda();
-                    window.animarReparto();
-                }
-            } else {
-                btn.innerText = `🃏 Siguiente Mano (${count}s)`;
-            }
-        }, 1000);
-    }
-};
-
-window.guardarConfig = function() {
-    const rawYo = (document.getElementById('config-name-yo').value || '').trim();
-    const rawRival = (document.getElementById('config-name-rival').value || '').trim();
-    const rawLim = parseInt(document.getElementById('config-limite').value);
-    const soundEnabled = document.getElementById('config-sound').checked;
-    const vibrateEnabled = document.getElementById('config-vibrate').checked;
-    const ayudasEl = document.getElementById('config-ayudas');
-    const ayudasEnabled = ayudasEl ? ayudasEl.checked : false;
-
-    game.config.nombreJugador = rawYo.substring(0, 20) || "TÚ";
-    game.config.nombreOponente = rawRival.substring(0, 20) || "RIVAL";
-    game.config.limitePuntos = (rawLim === 40) ? 40 : 30;
-    game.config.mostrarAyuda = ayudasEnabled;
-    
-    // Config de Sonido y Vibración
-    if (window.audio && typeof window.audio.setMuted === 'function') {
-        window.audio.setMuted(!soundEnabled);
-    } else if (window.audio) {
-        window.audio.muted = !soundEnabled;
-    }
-    game.config.vibration = vibrateEnabled;
-
-    // Persistencia Local
-    try {
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('truco_player_name', game.config.nombreJugador);
-            localStorage.setItem('truco_user_config', JSON.stringify({
-                nombreJugador: game.config.nombreJugador,
-                nombreOponente: game.config.nombreOponente,
-                limitePuntos: game.config.limitePuntos,
-                sonido: soundEnabled,
-                vibracion: vibrateEnabled,
-                mostrarAyuda: ayudasEnabled
-            }));
-        }
-    } catch(e) {}
-
-    document.getElementById('modal-config').style.display = 'none';
-    document.getElementById('overlay-custom').style.display = 'none';
-    
-    // SINCRONIZACIÓN MULTIJUGADOR (Critical Bugfix)
-    if (window.modoJuego === 'multiplayer' && typeof miRol !== 'undefined' && miRol === 'creador') {
-        sincronizarEstadoMotor();
-    }
-
+window.guardarConfig = function () {
+    const sOn = $('config-sound').checked, vOn = $('config-vibrate').checked, ay = $('config-ayudas');
+    game.config.nombreJugador = ($('config-name-yo').value || '').trim().substring(0, 20) || 'TÚ';
+    game.config.nombreOponente = ($('config-name-rival').value || '').trim().substring(0, 20) || 'RIVAL';
+    game.config.limitePuntos = parseInt($('config-limite').value, 10) === 40 ? 40 : 30;
+    game.config.mostrarAyuda = ay ? ay.checked : false; game.config.vibration = vOn;
+    window.audio?.setMuted?.(!sOn);
+    try { localStorage.setItem('truco_player_name', game.config.nombreJugador); localStorage.setItem('truco_user_config', JSON.stringify({ ...game.config, sonido: sOn, vibracion: vOn })); } catch (_) {}
+    setDisp('modal-config', 'none'); setDisp('overlay-custom', 'none');
+    if (esRed() && typeof miRol !== 'undefined' && miRol === 'creador') sincronizarEstadoMotor();
     renderJuego();
 };
 
-window.vibrateAction = function(ms = 50) {
-    if (game.config.vibration && navigator.vibrate) {
-        navigator.vibrate(ms);
-    }
+window.vibrateAction = (ms = 50) => { if (game.config.vibration) navigator.vibrate?.(ms); };
+window.abrirConfig = function () {
+    $('config-name-yo').value = game.config.nombreJugador; $('config-name-rival').value = game.config.nombreOponente;
+    $('config-limite').value = game.config.limitePuntos; if (window.audio) $('config-sound').checked = !window.audio.muted;
+    $('config-vibrate').checked = !!game.config.vibration; if ($('config-ayudas')) $('config-ayudas').checked = !!game.config.mostrarAyuda;
+    setDisp('modal-config', 'block'); setDisp('overlay-custom', 'block');
 };
 
-window.abrirConfig = function() {
-    document.getElementById('config-name-yo').value = game.config.nombreJugador;
-    document.getElementById('config-name-rival').value = game.config.nombreOponente;
-    document.getElementById('config-limite').value = game.config.limitePuntos;
-    
-    if (window.audio) {
-        document.getElementById('config-sound').checked = !window.audio.muted;
-    }
-    document.getElementById('config-vibrate').checked = !!game.config.vibration;
-    
-    const elAyudas = document.getElementById('config-ayudas');
-    if (elAyudas) {
-        elAyudas.checked = !!game.config.mostrarAyuda;
-    }
-
-    document.getElementById('modal-config').style.display = 'block';
-    document.getElementById('overlay-custom').style.display = 'block';
+window.abandonarSala = async function () {
+    if (!(await window.UI.confirm('¿Abandonar el partido?', 'Cagazo Inminente'))) return;
+    window.ocultarBotonRepartir(); window.ChatManager?.habilitarChat(false, null);
+    if (esRed()) { if (typeof miRol !== 'undefined' && miRol === 'creador') window.finalizarSalaFirebase(); enviarAccionFirebase('abandonar_sala'); }
+    location.reload();
 };
 
-window.toggleScoreModal = function() {
-    // Si tocan directamente el banner, activarlo permanentemente también
-    toggleMarcadorGlobal();
-};
-
-window.abandonarSala = async function() {
-    const seguro = await window.UI.confirm("¿Estás seguro que querés abandonar el partido y salir a la pantalla principal?", "Cagazo Inminente");
-    if (seguro) {
-        if (typeof window.ocultarBotonRepartir === 'function') window.ocultarBotonRepartir();
-        if (window.ChatManager && typeof window.ChatManager.habilitarChat === 'function') {
-            window.ChatManager.habilitarChat(false, null);
-        }
-        if (window.modoJuego === 'multiplayer') {
-            if (typeof miRol !== 'undefined' && miRol === 'creador') window.finalizarSalaFirebase();
-            enviarAccionFirebase('abandonar_sala');
-        }
-        location.reload();
-    }
-};
-
-// ═════════════════════════════════════════════════════════════
-// ATAJOS DE TECLADO PARA ESCRITORIO (ACCESIBILIDAD Y FLUIDEZ)
-// ═════════════════════════════════════════════════════════════
 window.addEventListener('keydown', (e) => {
-    // Si el usuario está escribiendo en campos de texto (chat, código de sala, configuración), no capturar
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) {
-        return;
-    }
-
-    const key = e.key ? e.key.toLowerCase() : '';
-
-    // Cerrar modales con Escape
-    if (e.key === 'Escape') {
-        if (window.UI && typeof window.UI._hide === 'function') window.UI._hide();
-        const mc = document.getElementById('modal-config');
-        if (mc && mc.style.display === 'block') mc.style.display = 'none';
-        const ms = document.getElementById('modal-senas');
-        if (ms && ms.style.display === 'block') ms.style.display = 'none';
-        const mj = document.getElementById('modal-jerarquia');
-        if (mj && mj.style.display === 'block') mj.style.display = 'none';
-        const mr = document.getElementById('modal-reglamento');
-        if (mr && mr.style.display === 'block') mr.style.display = 'none';
-        const ov = document.getElementById('overlay-custom');
-        if (ov && ov.style.display === 'block') ov.style.display = 'none';
-        return;
-    }
-
-    // Atajo para abrir/cerrar Chat: tecla C
-    if (key === 'c' && game && game.partidoIniciado) {
-        if (window.ChatManager && typeof window.ChatManager.toggleDrawer === 'function') {
-            e.preventDefault();
-            window.ChatManager.toggleDrawer();
-            return;
-        }
-    }
-
-    // Si la partida no está en curso o está animando/resolviendo, ignorar atajos de jugada
-    if (!game || !game.partidoIniciado || game.partidoFinalizado || window.isAnimatingDeal || window.isResolvingTrick) {
-        return;
-    }
-
-    // Jugar cartas: Teclas 1, 2, 3
-    if (key === '1') {
-        e.preventDefault();
-        jugarUI(0);
-    } else if (key === '2') {
-        e.preventDefault();
-        jugarUI(1);
-    } else if (key === '3') {
-        e.preventDefault();
-        jugarUI(2);
-    } 
-    // Cantos
-    else if (key === 't') {
-        const btnT = document.getElementById('btn-truco');
-        if (btnT && btnT.style.pointerEvents !== 'none' && btnT.style.opacity !== '0.4') {
-            e.preventDefault();
-            btnT.click();
-        }
-    } else if (key === 'e') {
-        const btnE = document.getElementById('btn-envido');
-        if (btnE && btnE.style.display !== 'none' && btnE.style.opacity !== '0.5') {
-            e.preventDefault();
-            btnE.click();
-        }
-    } else if (key === 'f') {
-        const btnF = document.getElementById('btn-flor');
-        if (btnF && btnF.style.display !== 'none') {
-            e.preventDefault();
-            btnF.click();
-        }
-    } else if (key === 'm') {
-        const btnM = document.getElementById('btn-mazo');
-        if (btnM && btnM.style.display !== 'none') {
-            e.preventDefault();
-            btnM.click();
-        }
-    } else if (key === 's') {
-        const btnS = document.getElementById('btn-senas');
-        if (btnS) {
-            e.preventDefault();
-            btnS.click();
-        }
-    }
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    const k = (e.key || '').toLowerCase();
+    if (e.key === 'Escape') { window.UI?._hide?.(); ['modal-config', 'modal-senas', 'modal-jerarquia', 'modal-reglamento', 'overlay-custom'].forEach(id => setDisp(id, 'none')); return; }
+    if (k === 'c' && game.partidoIniciado && window.ChatManager) { e.preventDefault(); window.ChatManager.toggleDrawer(); return; }
+    if (!game.partidoIniciado || game.partidoFinalizado || window.isAnimatingDeal || window.isResolvingTrick) return;
+    if (k === '1' || k === '2' || k === '3') { e.preventDefault(); jugarUI(Number(k) - 1); }
+    else { const map = { t: 'btn-truco', e: 'btn-envido', f: 'btn-flor', m: 'btn-mazo', s: 'btn-senas' }; const b = map[k] && $(map[k]); if (b && b.style.display !== 'none' && b.style.pointerEvents !== 'none' && b.style.opacity !== '0.4' && b.style.opacity !== '0.5') { e.preventDefault(); b.click(); } }
 });
-
-// Eventos de Conectividad de Red
-window.addEventListener('online', () => {
-    if (typeof logJugada === 'function') {
-        logJugada("🌐 Conexión a internet restablecida.", "sistema");
-    }
-});
-window.addEventListener('offline', () => {
-    if (typeof logJugada === 'function') {
-        logJugada("📶 Modo sin conexión activo. Podés seguir jugando contra la IA.", "sistema");
-    }
-});
-
+window.addEventListener('online', () => logJugada('🌐 Conexión restablecida.', 'sistema'));
+window.addEventListener('offline', () => logJugada('📶 Modo sin conexión.', 'sistema'));

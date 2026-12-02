@@ -199,6 +199,13 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2000);
 
+            // Cerrar posible alerta automática de Flor antes de abrir el menú hamburguesa
+            if (await page.isVisible('#modal-custom')) {
+                const btnOk = await page.$('#modal-buttons button');
+                if (btnOk) await btnOk.click();
+                await page.waitForTimeout(300);
+            }
+
             // Abrir menú hamburguesa en la esquina superior derecha y acceder a señas
             const btnMenu = page.locator('#btn-menu-hamburguesa');
             if (await btnMenu.isVisible()) {
@@ -339,9 +346,9 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2500);
 
-            const isModal = await page.isVisible('#modal-custom');
-            if (isModal) {
-                const btnOk = await page.$('#modal-buttons button');
+            // Cerrar posible(s) alerta(s) de Flor o Choque de Flores antes de probar el chat
+            for (let attempt = 0; attempt < 4 && await page.isVisible('#modal-custom'); attempt++) {
+                const btnOk = await page.$('#modal-buttons button:last-child');
                 if (btnOk) await btnOk.click();
                 await page.waitForTimeout(300);
             }
@@ -425,9 +432,9 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2500);
 
-            const isModal = await page.isVisible('#modal-custom');
-            if (isModal) {
-                const btnOk = await page.$('#modal-buttons button');
+            // Cerrar posible(s) alerta(s) de Flor o Choque de Flores antes de probar el chat
+            for (let attempt = 0; attempt < 4 && await page.isVisible('#modal-custom'); attempt++) {
+                const btnOk = await page.$('#modal-buttons button:last-child');
                 if (btnOk) await btnOk.click();
                 await page.waitForTimeout(300);
             }
@@ -486,9 +493,9 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(1800);
 
-            const isModal = await page.isVisible('#modal-custom');
-            if (isModal) {
-                const btnOk = await page.$('#modal-buttons button');
+            // Cerrar posible(s) alerta(s) de Flor o Choque de Flores antes de probar el chat
+            for (let attempt = 0; attempt < 4 && await page.isVisible('#modal-custom'); attempt++) {
+                const btnOk = await page.$('#modal-buttons button:last-child');
                 if (btnOk) await btnOk.click();
                 await page.waitForTimeout(300);
             }
@@ -582,9 +589,9 @@ const assert = require('assert');
             await page.waitForTimeout(2000);
 
             // Cerrar posible alerta inicial
-            const isModal = await page.isVisible('#modal-custom');
-            if (isModal) {
-                const btnOk = await page.$('#modal-buttons button');
+            // Cerrar posible(s) alerta(s) de Flor o Choque de Flores antes de probar el chat
+            for (let attempt = 0; attempt < 4 && await page.isVisible('#modal-custom'); attempt++) {
+                const btnOk = await page.$('#modal-buttons button:last-child');
                 if (btnOk) await btnOk.click();
                 await page.waitForTimeout(300);
             }
@@ -650,6 +657,13 @@ const assert = require('assert');
             await page.goto(filePath);
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2000);
+
+            // Cerrar posible alerta automática de Flor antes de abrir el cajón de chat
+            if (await page.isVisible('#modal-custom')) {
+                const btnOk = await page.$('#modal-buttons button');
+                if (btnOk) await btnOk.click();
+                await page.waitForTimeout(300);
+            }
 
             // 1. Verificar dimensiones y elevación de mini-bazas
             const bazasMetrics = await page.evaluate(() => {

@@ -1,1448 +1,388 @@
-/**
- * ============================================================================
- * 🃏 TRUCO URUGUAYO ONLINE - CHAT, REACTIONS & WEBRTC VOICE MANAGER
- * ============================================================================
- * Gestiona el cajón de chat en vivo, reacciones rápidas criollas, burbujas
- * flotantes en la mesa, respuestas de IA en modo solitario y llamadas de voz
- * P2P mediante WebRTC señalizado por Firebase Realtime Database.
- */
-
+// js/chatmanager.js — Chat en vivo, historial de mano, reacciones, burbujas y voz WebRTC
 window.ChatManager = (function () {
     'use strict';
 
-    let isOpen = false;
-    let unreadCount = 0;
-    let isOnlineRoom = false;
-    let currentRoomCode = null;
-    let messages = [];
-    let processedMsgIds = new Set();
-    let lastSentTimestamp = 0;
-    const COOLDOWN_MS = 900; // Anti-spam: máx 1 mensaje cada 0.9s
-    const MAX_MESSAGES = 60;
-
-    // Estado de indicador "Escribiendo..."
-    let typingTimeout = null;
-    let remoteTypingTimeout = null;
-    let isLocalTyping = false;
-
-    // Estado de Pestañas e Historial de la Mano Actual
-    let activeTab = 'messages'; // 'messages' | 'history'
-    let handHistory = [];
-
-    // =========================================================================
-    // ESTADO WEBRTC (CHAT DE VOZ EN TIEMPO REAL)
-    // =========================================================================
-    let inVoiceCall = false;
-    let isMuted = false;
-    let isDeafened = false;
-    let localStream = null;
-    let peerConnection = null;
-    let voiceParticipants = {};
-    let vadAudioCtx = null;
-    let vadInterval = null;
-    let isCurrentlySpeaking = false;
-    let remoteIceCandidatesQueue = [];
-
-    const RTC_CONFIG = {
-        iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun2.l.google.com:19302' }
-        ]
-    };
-
-    // Referencias DOM
-    let els = {};
-
-    // Respuestas criollas del Bot para modo solitario (1v1 y 2v2)
+    const COOLDOWN_MS = 900, MAX_MESSAGES = 60, MAX_SEEN = 500;
+    const RTC_CFG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
     const BOT_REPLIES_1V1 = [
-        '¡Jajaja, no te achiques ahora, bo! 😎',
-        '¡Con esa cara no asustás a nadie! 🃏',
-        '¡Vamo\' arriba que esto recién empieza! 🇺🇾',
-        'Mmm... me parece que estás cargando sin nada 🤔',
-        '¡Jugá rápido que se enfría el mate! 🧉',
-        '¡Qué ligue tenés hoy, impresionante! 🍀',
-        '¡Ojo que tengo el Macho guardado! ⚔️',
-        '¡A mí no me corrés con la vaina vacía! 🔥'
+        '¡Jajaja, no te achiques ahora, bo! 😎', '¡Con esa cara no asustás a nadie! 🃏',
+        "¡Vamo' arriba que esto recién empieza! 🇺🇾", 'Mmm... estás cargando sin nada 🤔',
+        '¡Jugá rápido que se enfría el mate! 🧉', '¡Qué ligue tenés hoy! 🍀',
+        '¡Ojo que tengo el Macho guardado! ⚔️', '¡A mí no me corrés con la vaina vacía! 🔥'
     ];
-
     const BOT_REPLIES_2V2 = [
-        { autor: 'Compañero', texto: '¡Vamo\' nosotros compañero, pasame seña! 😉' },
+        { autor: 'Compañero', texto: "¡Vamo' compañero, pasame seña! 😉" },
         { autor: 'Rival 1', texto: '¡Están pasando señas truchas ahí! 👀' },
         { autor: 'Rival 2', texto: '¡A la cucha los dos! 🐕' },
         { autor: 'Compañero', texto: '¡Tranquilo que yo te cubro esta mano! 🛡️' },
         { autor: 'Rival 1', texto: '¡Qué tarro tienen hoy, bo! 🍀' }
     ];
+    const HIST_ICONS = { canto: '🗣️', baza: '⚔️', muestra: '🎴', ronda: '🏆', carta: '🃏' };
+    const VAL_NOM = { 1: 'As', 2: 'Dos', 3: 'Tres', 4: 'Cuatro', 5: 'Cinco', 6: 'Seis', 7: 'Siete', 10: 'Sota', 11: 'Caballo', 12: 'Rey' };
 
-    /**
-     * Inicializa los elementos del DOM y eventos del chat y voz
-     */
+    let isOpen = false, unread = 0, isOnline = false, roomCode = null, activeTab = 'messages';
+    let messages = [], handHistory = [], seenIds = new Set(), lastSent = 0;
+    let typingTimer = null, remoteTypingTimer = null, localTyping = false;
+    let inVoice = false, isMuted = false, isDeaf = false, isSpeaking = false;
+    let localStream = null, pc = null, voicePeers = {}, vadCtx = null, vadInt = null, iceQ = [], els = {};
+
+    const fb = () => window.FirebaseManager;
+    const fbReady = () => Boolean(isOnline && fb()?.isAvailable());
+    const mySeat = () => (fbReady() ? fb().getMiSeat() : 0);
+    const setVis = (el, show, d = '') => { if (el) { el.classList.toggle('hidden', !show); el.style.display = show ? d : 'none'; } };
+    const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().substring(0, 120) : '');
+    const playSfx = () => { try { window.SoundManager?.play?.('chat-message'); } catch (_) {} };
+    const scrollBot = () => { if (els.msgs) els.msgs.scrollTop = els.msgs.scrollHeight; };
+    const getNombre = () => {
+        try { const s = localStorage.getItem('truco_player_name'); if (s?.trim()) return s.trim().substring(0, 18); } catch (_) {}
+        return window.game?.players?.[0]?.name || 'Vos';
+    };
+
     function init() {
+        const $ = (id) => document.getElementById(id);
         els = {
-            toggleBtn: document.getElementById('btn-chat-toggle'),
-            floatingBtn: document.getElementById('floating-chat-btn'),
-            unreadBadge: document.getElementById('chat-unread-badge'),
-            voiceActiveBadge: document.getElementById('voice-active-indicator'),
-            statusDot: document.getElementById('chat-status-dot'),
-            topStatusDot: document.getElementById('top-chat-status-dot'),
-            drawer: document.getElementById('chat-drawer'),
-            closeBtn: document.getElementById('btn-chat-close'),
-            roomBadge: document.getElementById('chat-room-badge'),
-            messagesContainer: document.getElementById('chat-messages-container'),
-            emptyState: document.getElementById('chat-empty-state'),
-            reactionsBar: document.getElementById('chat-quick-reactions'),
-            form: document.getElementById('chat-input-form'),
-            input: document.getElementById('chat-text-input'),
-            floatingBubbles: document.getElementById('floating-speech-bubbles-container'),
-            // Elementos de Pestañas e Historial de la Mano
-            tabsBar: document.getElementById('chat-tabs-bar'),
-            tabChatBtn: document.getElementById('tab-btn-chat'),
-            tabHistoryBtn: document.getElementById('tab-btn-history'),
-            historyContainer: document.getElementById('chat-history-container'),
-            historyCountBadge: document.getElementById('history-event-count'),
-            historyEmptyState: document.getElementById('history-empty-state'),
-            // Elementos de Voz WebRTC
-            voiceBar: document.getElementById('voice-call-bar'),
-            voiceJoinBtn: document.getElementById('btn-voice-join'),
-            voiceActiveControls: document.getElementById('voice-active-controls'),
-            voiceMuteBtn: document.getElementById('btn-voice-mute'),
-            voiceDeafenBtn: document.getElementById('btn-voice-deafen'),
-            voiceHangupBtn: document.getElementById('btn-voice-hangup'),
-            voiceStatusLabel: document.getElementById('voice-status-label'),
-            voiceUsersList: document.getElementById('voice-users-list'),
-            remoteAudio: document.getElementById('webrtc-remote-audio')
+            toggle: $('btn-chat-toggle'), fab: $('floating-chat-btn'), badge: $('chat-unread-badge'),
+            vBadge: $('voice-active-indicator'), dot: $('chat-status-dot'), topDot: $('top-chat-status-dot'),
+            drawer: $('chat-drawer'), close: $('btn-chat-close'), roomBadge: $('chat-room-badge'),
+            msgs: $('chat-messages-container'), empty: $('chat-empty-state'), reacts: $('chat-quick-reactions'),
+            form: $('chat-input-form'), input: $('chat-text-input'), bubbles: $('floating-speech-bubbles-container'),
+            tabChat: $('tab-btn-chat'), tabHist: $('tab-btn-history'), hist: $('chat-history-container'),
+            histCount: $('history-event-count'), histEmpty: $('history-empty-state'),
+            vBar: $('voice-call-bar'), vJoin: $('btn-voice-join'), vCtrls: $('voice-active-controls'),
+            vMute: $('btn-voice-mute'), vDeaf: $('btn-voice-deafen'), vHang: $('btn-voice-hangup'),
+            vLabel: $('voice-status-label'), vUsers: $('voice-users-list'), audio: $('webrtc-remote-audio')
         };
-
         if (!els.drawer) return;
 
-        // Pestañas: Chat / Historial de la Mano
-        if (els.tabChatBtn) {
-            els.tabChatBtn.addEventListener('click', () => switchTab('messages'));
-        }
-        if (els.tabHistoryBtn) {
-            els.tabHistoryBtn.addEventListener('click', () => switchTab('history'));
-        }
-
-        // Abrir / cerrar cajón desde la barra superior o el botón flotante
-        if (els.toggleBtn) {
-            els.toggleBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                toggleDrawer();
-            });
-        }
-
-        if (els.floatingBtn) {
-            els.floatingBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                toggleDrawer();
-            });
-        }
-
-        if (els.closeBtn) {
-            els.closeBtn.addEventListener('click', () => {
-                closeDrawer();
-            });
-        }
-
-        // Cerrar al hacer clic fuera del cajón (excepto en botones del chat)
-        document.addEventListener('click', (e) => {
-            if (!isOpen || !els.drawer) return;
-            const clickedInsideDrawer = els.drawer.contains(e.target);
-            const clickedToggle = (els.toggleBtn && els.toggleBtn.contains(e.target)) ||
-                                  (els.floatingBtn && els.floatingBtn.contains(e.target));
-            if (!clickedInsideDrawer && !clickedToggle) {
-                closeDrawer();
-            }
+        els.tabChat?.addEventListener('click', () => switchTab('messages'));
+        els.tabHist?.addEventListener('click', () => switchTab('history'));
+        [els.toggle, els.fab].forEach(b => b?.addEventListener('click', e => { e.stopPropagation(); toggleDrawer(); }));
+        els.close?.addEventListener('click', closeDrawer);
+        document.addEventListener('click', e => {
+            if (isOpen && !els.drawer.contains(e.target) && !els.toggle?.contains(e.target) && !els.fab?.contains(e.target)) closeDrawer();
         });
-
-        // Cerrar con tecla Escape
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && isOpen) {
-                closeDrawer();
-            }
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen) closeDrawer(); });
+        els.form?.addEventListener('submit', e => {
+            e.preventDefault();
+            const t = els.input?.value.trim();
+            if (t && enviarMensaje(t, 'texto')) { els.input.value = ''; setTyping(false); }
         });
-
-        // Envío de formulario de texto
-        if (els.form) {
-            els.form.addEventListener('submit', (e) => {
-                e.preventDefault();
-                if (!els.input) return;
-                const text = els.input.value.trim();
-                if (!text) return;
-
-                if (enviarMensaje(text, 'texto')) {
-                    els.input.value = '';
-                    notificarTypingLocal(false);
-                }
-            });
-        }
-
-        // Detectar escritura para mostrar "Escribiendo..." al rival
-        if (els.input) {
-            els.input.addEventListener('input', () => {
-                const hasText = els.input.value.trim().length > 0;
-                if (hasText) {
-                    notificarTypingLocal(true);
-                    if (typingTimeout) clearTimeout(typingTimeout);
-                    typingTimeout = setTimeout(() => {
-                        notificarTypingLocal(false);
-                    }, 2500);
-                } else {
-                    notificarTypingLocal(false);
-                }
-            });
-        }
-
-        // Botones de reacciones rápidas
-        if (els.reactionsBar) {
-            const btns = els.reactionsBar.querySelectorAll('.quick-reaction-btn');
-            btns.forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const msg = btn.getAttribute('data-msg');
-                    if (msg) {
-                        enviarMensaje(msg, 'reaccion');
-                    }
-                });
-            });
-        }
-
-        // Eventos de Llamada de Voz WebRTC
-        if (els.voiceJoinBtn) {
-            els.voiceJoinBtn.addEventListener('click', () => {
-                iniciarLlamadaVoz();
-            });
-        }
-        if (els.voiceMuteBtn) {
-            els.voiceMuteBtn.addEventListener('click', () => {
-                toggleMuteVoz();
-            });
-        }
-        if (els.voiceDeafenBtn) {
-            els.voiceDeafenBtn.addEventListener('click', () => {
-                toggleDeafenVoz();
-            });
-        }
-        if (els.voiceHangupBtn) {
-            els.voiceHangupBtn.addEventListener('click', () => {
-                colgarLlamadaVoz();
-            });
-        }
-
-        // Limpiar presencia de voz si el usuario cierra la pestaña
-        window.addEventListener('beforeunload', () => {
-            if (inVoiceCall) {
-                colgarLlamadaVoz(true);
-            }
+        els.input?.addEventListener('input', () => {
+            const has = els.input.value.trim().length > 0;
+            setTyping(has); clearTimeout(typingTimer);
+            if (has) typingTimer = setTimeout(() => setTyping(false), 2500);
         });
+        els.reacts?.querySelectorAll('.quick-reaction-btn').forEach(b => b.addEventListener('click', () => { const m = b.getAttribute('data-msg'); if (m) enviarMensaje(m, 'reaccion'); }));
+        els.vJoin?.addEventListener('click', iniciarLlamadaVoz);
+        els.vMute?.addEventListener('click', toggleMuteVoz);
+        els.vDeaf?.addEventListener('click', toggleDeafenVoz);
+        els.vHang?.addEventListener('click', () => colgarLlamadaVoz());
+        window.addEventListener('beforeunload', () => { if (inVoice) colgarLlamadaVoz(true); });
 
-        // Asegurar que el cajón inicie cerrado y oculto (incluso si hay caché de CSS)
-        els.drawer.classList.add('hidden');
-        els.drawer.style.display = 'none';
-        if (els.floatingBtn && els.floatingBtn.classList.contains('hidden')) {
-            els.floatingBtn.style.display = 'none';
-        }
-
-        actualizarPuntoEstado();
+        setVis(els.drawer, false);
+        if (els.fab?.classList.contains('hidden')) els.fab.style.display = 'none';
+        updateDot();
     }
 
-    /**
-     * Actualiza el punto indicador de estado (3 colores) en el botón flotante y barra superior:
-     * - Rojo (.dot-rojo): Llamada de voz activa o otro jugador conectado en voz
-     * - Amarillo (.dot-amarillo): Mensajes nuevos sin leer
-     * - Verde (.dot-verde): Listo para interactuar (estado normal)
-     */
-    function actualizarPuntoEstado() {
-        const remoteInVoice = Object.keys(voiceParticipants || {}).length > 0;
-        const voiceActive = inVoiceCall || remoteInVoice;
-
-        let dotClass = 'dot-verde';
-        if (voiceActive) {
-            dotClass = 'dot-rojo';
-        } else if (unreadCount > 0 && !isOpen) {
-            dotClass = 'dot-amarillo';
-        }
-
-        if (els.statusDot) {
-            els.statusDot.classList.remove('dot-verde', 'dot-amarillo', 'dot-rojo');
-            els.statusDot.classList.add(dotClass);
-        }
-
-        if (els.topStatusDot) {
-            els.topStatusDot.classList.remove('dot-verde', 'dot-amarillo', 'dot-rojo');
-            els.topStatusDot.classList.add(dotClass);
-        }
+    function updateDot() {
+        const cls = (inVoice || Object.keys(voicePeers).length) ? 'dot-rojo' : (unread > 0 && !isOpen) ? 'dot-amarillo' : 'dot-verde';
+        [els.dot, els.topDot].forEach(d => { if (d) { d.classList.remove('dot-verde', 'dot-amarillo', 'dot-rojo'); d.classList.add(cls); } });
     }
 
-    /**
-     * Habilita o deshabilita el chat según el modo de juego
-     * @param {boolean} enabled - Si debe mostrarse el botón de chat
-     * @param {string|null} roomCode - Código de sala online (o null si es práctica local contra IA)
-     */
-    function habilitarChat(enabled, roomCode = null) {
+    function habilitarChat(enabled, code = null) {
         if (!els.drawer) init();
-
-        // Si cambiamos de sala o salimos, colgar llamada activa
-        if (inVoiceCall && (!enabled || roomCode !== currentRoomCode)) {
-            colgarLlamadaVoz(true);
+        if (inVoice && (!enabled || code !== roomCode)) colgarLlamadaVoz(true);
+        const changed = code !== roomCode || Boolean(code) !== isOnline;
+        isOnline = Boolean(code); roomCode = code;
+        setVis(els.toggle, enabled, 'inline-flex');
+        setVis(els.fab, enabled, '');
+        if (!enabled) closeDrawer();
+        if (els.roomBadge) els.roomBadge.textContent = code ? `SALA ${code}` : 'MESA LOCAL (VS IA)';
+        if (!enabled || changed) limpiarHistorial();
+        if (enabled && fbReady()) {
+            fb().escucharChat(recibirMensajeRemoto);
+            fb().escucharTyping?.(showRemoteTyping);
+            setupVoiceListeners();
         }
-
-        const isChangingContext = (roomCode !== currentRoomCode) || (Boolean(roomCode) !== isOnlineRoom);
-        isOnlineRoom = Boolean(roomCode);
-        currentRoomCode = roomCode;
-
-        if (els.toggleBtn) {
-            if (enabled) {
-                els.toggleBtn.classList.remove('hidden');
-                els.toggleBtn.style.display = 'inline-flex';
-            } else {
-                els.toggleBtn.classList.add('hidden');
-                els.toggleBtn.style.display = 'none';
-                closeDrawer();
-            }
-        }
-
-        if (els.floatingBtn) {
-            if (enabled) {
-                els.floatingBtn.classList.remove('hidden');
-                els.floatingBtn.style.display = '';
-            } else {
-                els.floatingBtn.classList.add('hidden');
-                els.floatingBtn.style.display = 'none';
-            }
-        }
-
-        if (els.roomBadge) {
-            els.roomBadge.textContent = roomCode ? `SALA ${roomCode}` : 'MESA LOCAL (VS IA)';
-        }
-
-        // Si cambia la sala o se inicia nueva sesión, limpiar historial previo
-        if (!enabled || isChangingContext) {
-            limpiarHistorial();
-        }
-
-        // Suscribirse a Firebase si estamos en sala online
-        if (enabled && isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-            window.FirebaseManager.escucharChat((msgData) => {
-                recibirMensajeRemoto(msgData);
-            });
-            if (typeof window.FirebaseManager.escucharTyping === 'function') {
-                window.FirebaseManager.escucharTyping((typingData) => {
-                    mostrarIndicadorTypingRemoto(typingData);
-                });
-            }
-            configurarListenersVozFirebase();
-        }
-
-        actualizarPuntoEstado();
+        updateDot();
     }
 
-    /**
-     * Abre o cierra el cajón lateral de chat
-     */
-    function toggleDrawer() {
-        if (isOpen) {
-            closeDrawer();
-        } else {
-            openDrawer();
-        }
-    }
-
+    const toggleDrawer = () => (isOpen ? closeDrawer() : openDrawer());
     function openDrawer() {
         if (!els.drawer) return;
-        isOpen = true;
-        els.drawer.classList.remove('hidden');
-        els.drawer.style.display = 'flex';
-        if (els.toggleBtn) els.toggleBtn.classList.add('chat-open');
-        if (els.floatingBtn) els.floatingBtn.classList.add('chat-open');
-        resetUnread();
-        switchTab(activeTab);
-
-        setTimeout(() => {
-            if (activeTab === 'history') {
-                if (els.historyContainer) els.historyContainer.scrollTop = els.historyContainer.scrollHeight;
-            } else {
-                scrollToBottom();
-                if (els.input && window.innerWidth > 640) {
-                    els.input.focus();
-                }
-            }
-        }, 80);
+        isOpen = true; setVis(els.drawer, true, 'flex');
+        [els.toggle, els.fab].forEach(b => b?.classList.add('chat-open'));
+        resetUnread(); switchTab(activeTab);
+        setTimeout(() => { if (activeTab === 'history') { if (els.hist) els.hist.scrollTop = els.hist.scrollHeight; } else { scrollBot(); if (window.innerWidth > 640) els.input?.focus(); } }, 80);
     }
-
     function closeDrawer() {
         if (!els.drawer) return;
-        isOpen = false;
-        els.drawer.classList.add('hidden');
-        els.drawer.style.display = 'none';
-        if (els.toggleBtn) els.toggleBtn.classList.remove('chat-open');
-        if (els.floatingBtn) els.floatingBtn.classList.remove('chat-open');
-        actualizarPuntoEstado();
+        isOpen = false; setVis(els.drawer, false);
+        [els.toggle, els.fab].forEach(b => b?.classList.remove('chat-open'));
+        updateDot();
     }
 
-    /**
-     * Alterna la vista entre la pestaña de Chat y la de Historial de la Mano Actual
-     * @param {'messages'|'history'} tabName
-     */
-    function switchTab(tabName) {
-        activeTab = tabName;
-        if (!els.drawer) return;
-
-        if (tabName === 'history') {
-            if (els.tabChatBtn) {
-                els.tabChatBtn.classList.remove('active');
-                els.tabChatBtn.setAttribute('aria-selected', 'false');
-            }
-            if (els.tabHistoryBtn) {
-                els.tabHistoryBtn.classList.add('active');
-                els.tabHistoryBtn.setAttribute('aria-selected', 'true');
-            }
-            if (els.messagesContainer) els.messagesContainer.style.display = 'none';
-            if (els.reactionsBar) els.reactionsBar.style.display = 'none';
-            if (els.form) els.form.style.display = 'none';
-            if (els.historyContainer) {
-                els.historyContainer.style.display = 'flex';
-                els.historyContainer.scrollTop = els.historyContainer.scrollHeight;
-            }
-        } else {
-            if (els.tabChatBtn) {
-                els.tabChatBtn.classList.add('active');
-                els.tabChatBtn.setAttribute('aria-selected', 'true');
-            }
-            if (els.tabHistoryBtn) {
-                els.tabHistoryBtn.classList.remove('active');
-                els.tabHistoryBtn.setAttribute('aria-selected', 'false');
-            }
-            if (els.messagesContainer) els.messagesContainer.style.display = 'flex';
-            if (els.reactionsBar) els.reactionsBar.style.display = 'flex';
-            if (els.form) els.form.style.display = 'flex';
-            if (els.historyContainer) els.historyContainer.style.display = 'none';
-        }
+    function switchTab(tab) {
+        activeTab = tab; if (!els.drawer) return;
+        const isH = tab === 'history';
+        els.tabChat?.classList.toggle('active', !isH); els.tabChat?.setAttribute('aria-selected', String(!isH));
+        els.tabHist?.classList.toggle('active', isH); els.tabHist?.setAttribute('aria-selected', String(isH));
+        [els.msgs, els.reacts, els.form].forEach(e => { if (e) e.style.display = isH ? 'none' : 'flex'; });
+        if (els.hist) { els.hist.style.display = isH ? 'flex' : 'none'; if (isH) els.hist.scrollTop = els.hist.scrollHeight; }
     }
 
-    /**
-     * Renderiza un ítem visual en el historial de la mano actual
-     */
-    function renderizarItemHistorial(entry) {
+    function registrarEventoMano(ev) {
+        if (!ev) return;
+        const e = { id: 'evt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7), tipo: ev.tipo || 'carta', autor: ev.autor || 'Sistema', titulo: ev.titulo || '', detalle: ev.detalle || '', tiempo: ev.tiempo || Date.now() };
+        handHistory.push(e);
+        if (els.histCount) els.histCount.innerText = String(handHistory.length);
+        if (els.histEmpty) els.histEmpty.style.display = 'none';
+        if (!els.hist) return;
         const item = document.createElement('div');
-        item.className = `chat-history-item tipo-${entry.tipo}`;
-
-        let icon = '🃏';
-        if (entry.tipo === 'canto') icon = '🗣️';
-        else if (entry.tipo === 'baza') icon = '⚔️';
-        else if (entry.tipo === 'muestra') icon = '🎴';
-        else if (entry.tipo === 'ronda') icon = '🏆';
-
-        let autorClass = '';
-        const autorLower = (entry.autor || '').toLowerCase();
-        if (autorLower === 'tú' || autorLower === 'yo') autorClass = 'autor-yo';
-        else if (autorLower.includes('rival') || autorLower.includes('oponente') || autorLower.includes('ia')) autorClass = 'autor-rival';
-        else if (autorLower.includes('compañero')) autorClass = 'autor-companero';
-
-        const safeAutor = window.escapeHTML(entry.autor);
-        const safeTitulo = window.escapeHTML(entry.titulo);
-        const safeDetalle = window.escapeHTML(entry.detalle);
-
-        const d = new Date(entry.tiempo);
-        const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
-
-        item.innerHTML = `
-            <div class="chat-history-icon">${icon}</div>
-            <div class="chat-history-body">
-                <div class="chat-history-header">
-                    <span class="chat-history-autor ${autorClass}">${safeAutor}${safeTitulo ? ' · ' + safeTitulo : ''}</span>
-                    <span class="chat-history-time">${timeStr}</span>
-                </div>
-                <div class="chat-history-text">${safeDetalle}</div>
-            </div>
-        `;
-        return item;
+        item.className = `chat-history-item tipo-${e.tipo}`;
+        const al = e.autor.toLowerCase(), aCls = (al === 'tú' || al === 'yo') ? 'autor-yo' : /rival|oponente|ia/.test(al) ? 'autor-rival' : al.includes('compañero') ? 'autor-companero' : '';
+        const esc = window.escapeHTML || String, d = new Date(e.tiempo);
+        const ts = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+        item.innerHTML = `<div class="chat-history-icon">${HIST_ICONS[e.tipo] || '🃏'}</div><div class="chat-history-body"><div class="chat-history-header"><span class="chat-history-autor ${aCls}">${esc(e.autor)}${e.titulo ? ' · ' + esc(e.titulo) : ''}</span><span class="chat-history-time">${ts}</span></div><div class="chat-history-text">${esc(e.detalle)}</div></div>`;
+        els.hist.appendChild(item);
+        if (activeTab === 'history') els.hist.scrollTop = els.hist.scrollHeight;
     }
 
-    /**
-     * Registra un evento de la mano actual (carta jugada, canto de truco/envido/flor, grito, baza)
-     * @param {Object} evento - { tipo: 'carta'|'canto'|'baza'|'muestra'|'ronda', autor: string, titulo: string, detalle: string, tiempo?: number }
-     */
-    function registrarEventoMano(evento) {
-        if (!evento) return;
-        const entry = {
-            id: 'evt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-            tipo: evento.tipo || 'carta',
-            autor: evento.autor || 'Sistema',
-            titulo: evento.titulo || '',
-            detalle: evento.detalle || '',
-            tiempo: evento.tiempo || Date.now()
-        };
-
-        handHistory.push(entry);
-
-        if (els.historyCountBadge) {
-            els.historyCountBadge.innerText = String(handHistory.length);
-        }
-
-        if (els.historyEmptyState) {
-            els.historyEmptyState.style.display = 'none';
-        }
-
-        if (els.historyContainer) {
-            const item = renderizarItemHistorial(entry);
-            els.historyContainer.appendChild(item);
-            if (activeTab === 'history') {
-                els.historyContainer.scrollTop = els.historyContainer.scrollHeight;
-            }
-        }
-    }
-
-    /**
-     * Reinicia el historial al comenzar una nueva mano y anota la muestra inicial
-     */
     function reiniciarHistorialMano(muestra) {
         handHistory = [];
-        if (els.historyContainer) {
-            els.historyContainer.innerHTML = '';
-            if (els.historyEmptyState) {
-                els.historyEmptyState.style.display = 'none';
-            }
-        }
-        if (els.historyCountBadge) {
-            els.historyCountBadge.innerText = '0';
-        }
-
-        if (muestra) {
-            const NOMBRES_VALORES = {1: 'As', 2: 'Dos', 3: 'Tres', 4: 'Cuatro', 5: 'Cinco', 6: 'Seis', 7: 'Siete', 10: 'Sota', 11: 'Caballo', 12: 'Rey'};
-            const nomVal = NOMBRES_VALORES[muestra.valor] || muestra.valor;
-            const nomPalo = muestra.palo;
-            registrarEventoMano({
-                tipo: 'muestra',
-                autor: 'Mesa',
-                titulo: 'Nueva Mano',
-                detalle: `Muestra: ${nomVal} de ${nomPalo}`,
-                tiempo: Date.now()
-            });
-        }
+        if (els.hist) els.hist.innerHTML = '';
+        if (els.histEmpty) els.histEmpty.style.display = 'none';
+        if (els.histCount) els.histCount.innerText = '0';
+        if (muestra) registrarEventoMano({ tipo: 'muestra', autor: 'Mesa', titulo: 'Nueva Mano', detalle: `Muestra: ${VAL_NOM[muestra.valor] || muestra.valor} de ${muestra.palo}`, tiempo: Date.now() });
     }
 
-    /**
-     * Limpia el historial de mensajes del DOM y memoria
-     */
     function limpiarHistorial() {
-        messages = [];
-        processedMsgIds.clear();
-        voiceParticipants = {};
-        resetUnread();
-
-        if (els.messagesContainer) {
-            const items = els.messagesContainer.querySelectorAll('.chat-msg-bubble, .chat-system-notice, .chat-typing-indicator');
-            items.forEach(el => el.remove());
-        }
-        if (els.emptyState) {
-            els.emptyState.classList.remove('hidden');
-            els.emptyState.style.display = 'flex';
-        }
-        actualizarUIVoz();
-        actualizarPuntoEstado();
+        messages = []; seenIds.clear(); voicePeers = {}; resetUnread();
+        els.msgs?.querySelectorAll('.chat-msg-bubble,.chat-system-notice,.chat-typing-indicator').forEach(e => e.remove());
+        setVis(els.empty, true, 'flex'); updateVoiceUI(); updateDot();
     }
 
-    /**
-     * Notifica a Firebase si el jugador local está escribiendo
-     */
-    function notificarTypingLocal(typing) {
-        if (isLocalTyping === typing) return;
-        isLocalTyping = typing;
-        if (isOnlineRoom && window.FirebaseManager && typeof window.FirebaseManager.enviarEstadoTyping === 'function') {
-            window.FirebaseManager.enviarEstadoTyping(typing, obtenerNombreLocal());
-        }
+    function setTyping(t) {
+        if (localTyping === t) return;
+        localTyping = t;
+        if (fbReady()) fb().enviarEstadoTyping?.(t, getNombre());
     }
 
-    /**
-     * Muestra u oculta el indicador de "Rival está escribiendo..."
-     */
-    function mostrarIndicadorTypingRemoto(typingData) {
-        if (!els.messagesContainer) return;
-        let indicator = document.getElementById('chat-remote-typing');
-
-        const isRemoteTyping = typingData && typingData.typing && typingData.timestamp && (Date.now() - typingData.timestamp < 6000);
-
-        if (!isRemoteTyping) {
-            if (indicator) indicator.remove();
-            return;
-        }
-
-        const autor = sanitizarTexto(typingData.autor || 'Rival');
-        if (!indicator) {
-            indicator = document.createElement('div');
-            indicator.id = 'chat-remote-typing';
-            indicator.className = 'chat-typing-indicator';
-            els.messagesContainer.appendChild(indicator);
-        }
-        indicator.textContent = `✍️ ${autor} está escribiendo...`;
-        scrollToBottom();
-
-        if (remoteTypingTimeout) clearTimeout(remoteTypingTimeout);
-        remoteTypingTimeout = setTimeout(() => {
-            const el = document.getElementById('chat-remote-typing');
-            if (el) el.remove();
-        }, 4000);
+    function showRemoteTyping(data) {
+        if (!els.msgs) return;
+        let ind = document.getElementById('chat-remote-typing');
+        if (!data?.typing || !data.timestamp || Date.now() - data.timestamp >= 6000) { ind?.remove(); return; }
+        if (!ind) { ind = document.createElement('div'); ind.id = 'chat-remote-typing'; ind.className = 'chat-typing-indicator'; els.msgs.appendChild(ind); }
+        ind.textContent = `✍️ ${clean(data.autor || 'Rival')} está escribiendo...`; scrollBot();
+        clearTimeout(remoteTypingTimer);
+        remoteTypingTimer = setTimeout(() => document.getElementById('chat-remote-typing')?.remove(), 4000);
     }
 
-    /**
-     * Obtiene el nombre del jugador local
-     */
-    function obtenerNombreLocal() {
-        try {
-            const saved = localStorage.getItem('truco_player_name');
-            if (saved && saved.trim()) return saved.trim().substring(0, 18);
-        } catch (e) { /* ignore */ }
-        if (window.game && window.game.players && window.game.players[0]) {
-            return window.game.players[0].name || 'Vos';
-        }
-        return 'Vos';
+    function trackId(id) {
+        if (seenIds.has(id)) return false;
+        if (seenIds.size >= MAX_SEEN) seenIds.delete(seenIds.values().next().value);
+        seenIds.add(id); return true;
     }
 
-    /**
-     * Sanitiza texto plano para prevenir inyecciones o desbordes
-     */
-    function sanitizarTexto(str) {
-        if (typeof str !== 'string') return '';
-        return str
-            .replace(/\s+/g, ' ')
-            .trim()
-            .substring(0, 120);
-    }
-
-    /**
-     * Reproduce un sonido sutil al enviar o recibir un mensaje de chat
-     */
-    function reproducirSonidoChat() {
-        try {
-            if (window.SoundManager && typeof window.SoundManager.play === 'function') {
-                window.SoundManager.play('chat-message');
-            }
-        } catch (e) { /* ignore */ }
-    }
-
-    /**
-     * Envía un mensaje o reacción
-     * @param {string} rawText - Contenido del mensaje
-     * @param {string} tipo - 'texto' | 'reaccion'
-     * @returns {boolean} true si se envió correctamente
-     */
-    function enviarMensaje(rawText, tipo = 'texto') {
-        const now = Date.now();
-        if (now - lastSentTimestamp < COOLDOWN_MS) {
-            return false; // Anti-spam
-        }
-
-        const cleanText = sanitizarTexto(rawText);
-        if (!cleanText) return false;
-
-        lastSentTimestamp = now;
-
-        const miAsiento = (window.FirebaseManager && window.FirebaseManager.isAvailable() && isOnlineRoom)
-            ? window.FirebaseManager.getMiSeat()
-            : 0;
-
-        const msgObj = {
-            id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`,
-            autor: obtenerNombreLocal(),
-            asiento: miAsiento,
-            rol: typeof window.miRol === 'string' && window.miRol ? window.miRol : 'local',
-            texto: cleanText,
-            tipo: tipo === 'reaccion' ? 'reaccion' : 'texto',
-            timestamp: now
-        };
-
-        // Registrar localmente de inmediato para respuesta instantánea (Optimistic UI)
-        processedMsgIds.add(msgObj.id);
-        renderizarMensaje(msgObj, true);
-        mostrarBurbujaFlotante(msgObj, true);
-        reproducirSonidoChat();
-
-        // Sincronizar también con el log de mesa tradicional (#game-feed) si existe
-        if (typeof window.agregarLogChat === 'function') {
-            window.agregarLogChat(msgObj.autor, msgObj.texto, true);
-        }
-
-        // Publicar en Firebase si es sala online (sin bloquear la mesa ni alterar secuencias de juego)
-        if (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-            window.FirebaseManager.enviarMensajeChat(msgObj);
-        } else {
-            // Modo solitario (vs IA): simular respuesta simpática del Bot
-            simularRespuestaBot(msgObj);
-        }
-
+    function enviarMensaje(raw, tipo = 'texto') {
+        const now = Date.now(), texto = clean(raw);
+        if (now - lastSent < COOLDOWN_MS || !texto) return false;
+        lastSent = now;
+        const msg = { id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`, autor: getNombre(), asiento: mySeat(), rol: (typeof window.miRol === 'string' && window.miRol) ? window.miRol : 'local', texto, tipo: tipo === 'reaccion' ? 'reaccion' : 'texto', timestamp: now };
+        trackId(msg.id); renderMsg(msg, true); showBubble(msg, true); playSfx();
+        window.agregarLogChat?.(msg.autor, msg.texto, true);
+        if (fbReady()) fb().enviarMensajeChat(msg); else botReply(msg);
         return true;
     }
 
-    /**
-     * Recibe un mensaje entrante desde Firebase o desde el Bot
-     */
-    function recibirMensajeRemoto(msgData) {
-        if (!msgData || !msgData.id || !msgData.texto) return;
-
-        // Evitar duplicados (incluyendo nuestros propios mensajes ya renderizados)
-        if (processedMsgIds.has(msgData.id)) return;
-        processedMsgIds.add(msgData.id);
-
-        // Ignorar mensajes demasiado antiguos (> 10 minutos) al entrar a una sala
-        if (msgData.timestamp && (Date.now() - msgData.timestamp > 10 * 60 * 1000)) {
-            return;
-        }
-
-        const miAsiento = (window.FirebaseManager && window.FirebaseManager.isAvailable() && isOnlineRoom)
-            ? window.FirebaseManager.getMiSeat()
-            : 0;
-        const miRolActual = (window.FirebaseManager && typeof window.FirebaseManager.getMiRol === 'function')
-            ? window.FirebaseManager.getMiRol()
-            : window.miRol;
-
-        const esMio = (msgData.rol && miRolActual && msgData.rol === miRolActual) ||
-                      (!msgData.rol && msgData.asiento === miAsiento && msgData.autor === obtenerNombreLocal());
-
-        // Si el rival envió el mensaje, ocultar su indicador de "escribiendo..."
-        if (!esMio) {
-            const typingEl = document.getElementById('chat-remote-typing');
-            if (typingEl) typingEl.remove();
-        }
-
-        renderizarMensaje(msgData, esMio);
-        mostrarBurbujaFlotante(msgData, esMio);
-
-        if (!esMio) {
-            reproducirSonidoChat();
-            if (typeof window.agregarLogChat === 'function') {
-                window.agregarLogChat(msgData.autor || 'Rival', msgData.texto, false);
-            }
-            if (!isOpen) {
-                incrementarUnread();
-            }
-        }
+    function recibirMensajeRemoto(msg) {
+        if (!msg?.id || !msg.texto || !trackId(msg.id) || (msg.timestamp && Date.now() - msg.timestamp > 600000)) return;
+        const rol = fb()?.getMiRol?.() || window.miRol;
+        const mio = (msg.rol && rol && msg.rol === rol) || (!msg.rol && msg.asiento === mySeat() && msg.autor === getNombre());
+        if (!mio) document.getElementById('chat-remote-typing')?.remove();
+        renderMsg(msg, mio); showBubble(msg, mio);
+        if (!mio) { playSfx(); window.agregarLogChat?.(msg.autor || 'Rival', msg.texto, false); if (!isOpen) incUnread(); }
     }
 
-    /**
-     * Simula una respuesta ocasional de los Bots cuando se juega en modo solitario
-     */
-    function simularRespuestaBot(playerMsg) {
-        if (isOnlineRoom) return;
-        // Responder ~65% de las veces para que sea natural
-        if (Math.random() > 0.65) return;
-
-        const is4P = window.game && (window.game.numJugadores === 4 || window.game.numPlayers === 4);
-        let autorBot = 'Computadora';
-        let textoBot = BOT_REPLIES_1V1[Math.floor(Math.random() * BOT_REPLIES_1V1.length)];
-
-        if (is4P) {
-            const pick = BOT_REPLIES_2V2[Math.floor(Math.random() * BOT_REPLIES_2V2.length)];
-            autorBot = pick.autor;
-            textoBot = pick.texto;
-        } else if (playerMsg.texto.includes('Buena jugada') || playerMsg.texto.includes('👏')) {
-            textoBot = '¡Gracias bo, se hace lo que se puede! 🎩';
-        } else if (playerMsg.texto.includes('No tenés nada') || playerMsg.texto.includes('🤏')) {
-            textoBot = '¡Cantame Truco si te animás entonces! 🔥';
-        } else if (playerMsg.texto.includes('suerte') || playerMsg.texto.includes('🍀')) {
-            textoBot = '¡Suerte las ganas, esto es pura muñeca! 😉';
-        }
-
+    function botReply(pMsg) {
+        if (isOnline || Math.random() > 0.65) return;
+        const is4 = window.game && (window.game.numJugadores === 4 || window.game.numPlayers === 4);
+        let autor = 'Computadora', texto = BOT_REPLIES_1V1[Math.floor(Math.random() * BOT_REPLIES_1V1.length)];
+        if (is4) { const p = BOT_REPLIES_2V2[Math.floor(Math.random() * BOT_REPLIES_2V2.length)]; autor = p.autor; texto = p.texto; }
+        else if (/Buena jugada|👏/.test(pMsg.texto)) texto = '¡Gracias bo, se hace lo que se puede! 🎩';
+        else if (/No tenés nada|🤏/.test(pMsg.texto)) texto = '¡Cantame Truco si te animás entonces! 🔥';
+        else if (/suerte|🍀/.test(pMsg.texto)) texto = '¡Suerte las ganas, esto es pura muñeca! 😉';
+        setTimeout(() => { if (!isOnline) showRemoteTyping({ typing: true, autor, timestamp: Date.now() }); }, 500);
         setTimeout(() => {
-            if (isOnlineRoom) return;
-            mostrarIndicadorTypingRemoto({ typing: true, autor: autorBot, timestamp: Date.now() });
-        }, 500);
-
-        const delay = 1400 + Math.floor(Math.random() * 1000);
-        setTimeout(() => {
-            if (isOnlineRoom) return; // Si el usuario entró a una sala online mientras tanto, cancelar
-            mostrarIndicadorTypingRemoto({ typing: false });
-            const botMsg = {
-                id: `bot_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                autor: autorBot,
-                asiento: 1,
-                rol: 'bot',
-                texto: textoBot,
-                tipo: 'texto',
-                timestamp: Date.now()
-            };
-            recibirMensajeRemoto(botMsg);
-        }, delay);
+            if (isOnline) return;
+            showRemoteTyping({ typing: false });
+            recibirMensajeRemoto({ id: `bot_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`, autor, asiento: 1, rol: 'bot', texto, tipo: 'texto', timestamp: Date.now() });
+        }, 1400 + Math.floor(Math.random() * 1000));
     }
 
-    /**
-     * Renderiza una burbuja de mensaje dentro del cajón de chat
-     */
-    function renderizarMensaje(msg, esMio) {
-        if (!els.messagesContainer) return;
-
-        if (els.emptyState) {
-            els.emptyState.classList.add('hidden');
-            els.emptyState.style.display = 'none';
-        }
-
-        messages.push(msg);
-
-        // Mantener límite de mensajes en DOM
-        if (messages.length > MAX_MESSAGES) {
-            messages.shift();
-            const firstBubble = els.messagesContainer.querySelector('.chat-msg-bubble');
-            if (firstBubble) firstBubble.remove();
-        }
-
-        const bubble = document.createElement('div');
-        const classes = ['chat-msg-bubble', esMio ? 'msg-own' : 'msg-remote'];
-        if (msg.tipo === 'reaccion') {
-            classes.push('msg-reaction');
-        }
-        bubble.className = classes.join(' ');
-
-        const meta = document.createElement('div');
-        meta.className = 'chat-msg-meta';
-
-        const authorSpan = document.createElement('span');
-        authorSpan.className = 'chat-msg-author';
-        authorSpan.textContent = esMio ? 'Vos' : sanitizarTexto(msg.autor || 'Rival');
-
-        const timeSpan = document.createElement('span');
-        timeSpan.className = 'chat-msg-time';
-        const date = msg.timestamp ? new Date(msg.timestamp) : new Date();
-        timeSpan.textContent = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-        meta.appendChild(authorSpan);
-        meta.appendChild(timeSpan);
-
-        const textDiv = document.createElement('div');
-        textDiv.className = 'chat-msg-text';
-        textDiv.textContent = sanitizarTexto(msg.texto);
-
-        bubble.appendChild(meta);
-        bubble.appendChild(textDiv);
-
-        // Insertar antes del indicador de typing si existe
-        const typingEl = document.getElementById('chat-remote-typing');
-        if (typingEl && typingEl.parentNode === els.messagesContainer) {
-            els.messagesContainer.insertBefore(bubble, typingEl);
-        } else {
-            els.messagesContainer.appendChild(bubble);
-        }
-
-        scrollToBottom();
+    function renderMsg(msg, mio) {
+        if (!els.msgs) return;
+        setVis(els.empty, false); messages.push(msg);
+        if (messages.length > MAX_MESSAGES) { messages.shift(); els.msgs.querySelector('.chat-msg-bubble')?.remove(); }
+        const b = document.createElement('div');
+        b.className = `chat-msg-bubble ${mio ? 'msg-own' : 'msg-remote'}${msg.tipo === 'reaccion' ? ' msg-reaction' : ''}`;
+        const m = document.createElement('div'); m.className = 'chat-msg-meta';
+        const a = document.createElement('span'); a.className = 'chat-msg-author'; a.textContent = mio ? 'Vos' : clean(msg.autor || 'Rival');
+        const t = document.createElement('span'); t.className = 'chat-msg-time';
+        t.textContent = (msg.timestamp ? new Date(msg.timestamp) : new Date()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        m.append(a, t);
+        const tx = document.createElement('div'); tx.className = 'chat-msg-text'; tx.textContent = clean(msg.texto);
+        b.append(m, tx);
+        const typ = document.getElementById('chat-remote-typing');
+        if (typ && typ.parentNode === els.msgs) els.msgs.insertBefore(b, typ); else els.msgs.appendChild(b);
+        scrollBot();
     }
 
-    /**
-     * Muestra un aviso de sistema en el chat (ej: llamada de voz iniciada)
-     */
-    function agregarAvisoSistema(texto) {
-        if (!els.messagesContainer) return;
-        if (els.emptyState) {
-            els.emptyState.classList.add('hidden');
-            els.emptyState.style.display = 'none';
-        }
-
-        const notice = document.createElement('div');
-        notice.className = 'chat-system-notice';
-        notice.textContent = texto;
-        els.messagesContainer.appendChild(notice);
-        scrollToBottom();
+    function addNotice(txt) {
+        if (!els.msgs) return;
+        setVis(els.empty, false);
+        const n = document.createElement('div'); n.className = 'chat-system-notice'; n.textContent = txt;
+        els.msgs.appendChild(n); scrollBot();
     }
 
-    /**
-     * Muestra una burbuja de diálogo rápida sobre la mesa cuando llega un mensaje
-     * (especialmente útil cuando el cajón de chat está cerrado)
-     */
-    function mostrarBurbujaFlotante(msg, esMio) {
-        if (!els.floatingBubbles) return;
-        // Si el cajón ya está abierto y el mensaje es nuestro, no hace falta tapar la pantalla
-        if (isOpen && esMio) return;
-
-        const pop = document.createElement('div');
-        pop.className = `speech-bubble-pop ${esMio ? 'own-pop' : 'remote-pop'}`;
-
-        const authorStrong = document.createElement('span');
-        authorStrong.className = 'pop-author';
-        authorStrong.textContent = esMio ? 'Vos:' : `${sanitizarTexto(msg.autor || 'Rival')}:`;
-
-        const contentSpan = document.createElement('span');
-        contentSpan.textContent = sanitizarTexto(msg.texto);
-
-        pop.appendChild(authorStrong);
-        pop.appendChild(contentSpan);
-
-        els.floatingBubbles.appendChild(pop);
-
-        // Máximo 3 burbujas flotantes simultáneas
-        while (els.floatingBubbles.children.length > 3) {
-            els.floatingBubbles.firstElementChild.remove();
-        }
-
-        setTimeout(() => {
-            if (pop.parentNode) {
-                pop.remove();
-            }
-        }, 3800);
+    function showBubble(msg, mio) {
+        if (!els.bubbles || (isOpen && mio)) return;
+        const pop = document.createElement('div'); pop.className = `speech-bubble-pop ${mio ? 'own-pop' : 'remote-pop'}`;
+        const a = document.createElement('span'); a.className = 'pop-author'; a.textContent = mio ? 'Vos:' : `${clean(msg.autor || 'Rival')}:`;
+        const c = document.createElement('span'); c.textContent = clean(msg.texto);
+        pop.append(a, c); els.bubbles.appendChild(pop);
+        while (els.bubbles.children.length > 3) els.bubbles.firstElementChild.remove();
+        setTimeout(() => pop.remove(), 3800);
     }
 
-    function incrementarUnread() {
-        unreadCount++;
-        if (els.unreadBadge) {
-            els.unreadBadge.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
-            els.unreadBadge.classList.remove('hidden');
-            els.unreadBadge.style.display = 'flex';
-        }
-        actualizarPuntoEstado();
-    }
+    function incUnread() { unread++; if (els.badge) { els.badge.textContent = unread > 9 ? '9+' : String(unread); setVis(els.badge, true, 'flex'); } updateDot(); }
+    function resetUnread() { unread = 0; if (els.badge) { els.badge.textContent = '0'; setVis(els.badge, false); } updateDot(); }
 
-    function resetUnread() {
-        unreadCount = 0;
-        if (els.unreadBadge) {
-            els.unreadBadge.textContent = '0';
-            els.unreadBadge.classList.add('hidden');
-            els.unreadBadge.style.display = 'none';
-        }
-        actualizarPuntoEstado();
-    }
-
-    function scrollToBottom() {
-        if (els.messagesContainer) {
-            els.messagesContainer.scrollTop = els.messagesContainer.scrollHeight;
-        }
-    }
-
-    // =========================================================================
-    // SISTEMA DE CHAT DE VOZ WEBRTC (P2P + FIREBASE SIGNALING)
-    // =========================================================================
-
-    function configurarListenersVozFirebase() {
-        if (!window.FirebaseManager || !window.FirebaseManager.isAvailable()) return;
-
-        // 1. Escuchar lista de participantes en el canal de voz
-        window.FirebaseManager.escucharParticipantesVoz((participantes) => {
-            voiceParticipants = participantes || {};
-            actualizarUIVoz();
-            actualizarPuntoEstado();
-
-            // Si estamos en llamada de voz y hay otro participante, verificar si debemos iniciar la oferta WebRTC
-            if (inVoiceCall) {
-                verificarConexionWebRTC();
-            }
-        });
-
-        // 2. Escuchar ofertas SDP entrantes
-        window.FirebaseManager.escucharOfertaVoz(async (offerData) => {
-            if (!inVoiceCall || !offerData) return;
-            const miAsiento = window.FirebaseManager.getMiSeat();
-            if (offerData.from === miAsiento) return;
-
+    // --- WebRTC P2P Voice ---
+    function setupVoiceListeners() {
+        const f = fb(); if (!f) return;
+        f.escucharParticipantesVoz(p => { voicePeers = p || {}; updateVoiceUI(); updateDot(); if (inVoice) checkRTC(); });
+        f.escucharOfertaVoz(async o => {
+            if (!inVoice || !o || o.from === f.getMiSeat()) return;
             try {
-                await manejarOfertaRemota(offerData);
-            } catch (e) {
-                console.warn('⚠️ Error al procesar oferta de voz WebRTC:', e);
-            }
+                const c = createPC(); await c.setRemoteDescription(new RTCSessionDescription({ type: o.type, sdp: o.sdp }));
+                await flushIce(); const ans = await c.createAnswer(); await c.setLocalDescription(ans); f.enviarRespuestaVoz(ans);
+            } catch (_) {}
         });
-
-        // 3. Escuchar respuestas SDP entrantes
-        window.FirebaseManager.escucharRespuestaVoz(async (answerData) => {
-            if (!inVoiceCall || !answerData || !peerConnection) return;
-            const miAsiento = window.FirebaseManager.getMiSeat();
-            if (answerData.from === miAsiento) return;
-
-            try {
-                if (peerConnection.signalingState === 'have-local-offer') {
-                    await peerConnection.setRemoteDescription(new RTCSessionDescription({
-                        type: answerData.type,
-                        sdp: answerData.sdp
-                    }));
-                    await procesarColaCandidatosIce();
-                }
-            } catch (e) {
-                console.warn('⚠️ Error al procesar respuesta de voz WebRTC:', e);
-            }
+        f.escucharRespuestaVoz(async a => {
+            if (!inVoice || !a || !pc || a.from === f.getMiSeat() || pc.signalingState !== 'have-local-offer') return;
+            try { await pc.setRemoteDescription(new RTCSessionDescription({ type: a.type, sdp: a.sdp })); await flushIce(); } catch (_) {}
         });
-
-        // 4. Escuchar candidatos ICE del par remoto
-        window.FirebaseManager.escucharCandidatosIceVoz(async (candidateData) => {
-            if (!inVoiceCall || !candidateData) return;
-            try {
-                const candidate = new RTCIceCandidate(candidateData);
-                if (peerConnection && peerConnection.remoteDescription && peerConnection.remoteDescription.type) {
-                    await peerConnection.addIceCandidate(candidate);
-                } else {
-                    remoteIceCandidatesQueue.push(candidate);
-                }
-            } catch (e) {
-                console.warn('⚠️ Error al agregar candidato ICE:', e);
-            }
+        f.escucharCandidatosIceVoz(async c => {
+            if (!inVoice || !c) return;
+            try { const cand = new RTCIceCandidate(c); if (pc?.remoteDescription?.type) await pc.addIceCandidate(cand); else iceQ.push(cand); } catch (_) {}
         });
     }
 
-    /**
-     * Inicia o se une al canal de voz de la sala
-     */
     async function iniciarLlamadaVoz() {
-        if (inVoiceCall) return;
-
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            agregarAvisoSistema('⚠️ Tu navegador no permite acceso al micrófono en este contexto.');
-            return;
-        }
-
-        if (els.voiceStatusLabel) {
-            els.voiceStatusLabel.textContent = 'Solicitando micrófono...';
-        }
-
-        try {
-            localStream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true
-                },
-                video: false
-            });
-        } catch (err) {
-            console.warn('⚠️ No se pudo acceder al micrófono:', err);
-            if (els.voiceStatusLabel) {
-                els.voiceStatusLabel.textContent = 'Permiso de micrófono denegado';
-            }
-            agregarAvisoSistema('🎙️ Permiso de micrófono denegado. Revisá los permisos del navegador.');
-            return;
-        }
-
-        inVoiceCall = true;
-        isMuted = false;
-        isDeafened = false;
-
-        iniciarDetectorActividadVoz(localStream);
-
-        const miNombre = obtenerNombreLocal();
-
-        if (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-            const miAsiento = window.FirebaseManager.getMiSeat();
-            voiceParticipants[`seat_${miAsiento}`] = {
-                nombre: miNombre,
-                asiento: miAsiento,
-                muted: false,
-                speaking: false
-            };
-            window.FirebaseManager.registrarParticipanteVoz(miNombre, false);
-            agregarAvisoSistema('🔊 Te conectaste al canal de voz de la sala.');
-            verificarConexionWebRTC();
-        } else {
-            // Modo local de prueba
-            voiceParticipants = {
-                seat_0: { nombre: miNombre, asiento: 0, muted: false, speaking: false }
-            };
-            agregarAvisoSistema('🎙️ Micrófono activo (Modo práctica local). ¡Unite a una sala online para hablar con tus amigos!');
-        }
-
-        actualizarUIVoz();
-        actualizarPuntoEstado();
+        if (inVoice) return;
+        if (!navigator.mediaDevices?.getUserMedia) { addNotice('⚠️ Sin acceso al micrófono.'); return; }
+        if (els.vLabel) els.vLabel.textContent = 'Solicitando micrófono...';
+        try { localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }); }
+        catch (_) { if (els.vLabel) els.vLabel.textContent = 'Permiso denegado'; addNotice('🎙️ Permiso denegado.'); return; }
+        inVoice = true; isMuted = isDeaf = false; startVAD(localStream);
+        const nom = getNombre(), seat = mySeat();
+        if (fbReady()) { voicePeers[`seat_${seat}`] = { nombre: nom, asiento: seat, muted: false, speaking: false }; fb().registrarParticipanteVoz(nom, false); addNotice('🔊 Conectado al canal de voz.'); checkRTC(); }
+        else { voicePeers = { seat_0: { nombre: nom, asiento: 0, muted: false, speaking: false } }; addNotice('🎙️ Micrófono activo (Local).'); }
+        updateVoiceUI(); updateDot();
     }
 
-    /**
-     * Cuelga y desconecta del canal de voz
-     */
     function colgarLlamadaVoz(silent = false) {
-        inVoiceCall = false;
-        isMuted = false;
-        isDeafened = false;
-        isCurrentlySpeaking = false;
-        remoteIceCandidatesQueue = [];
-
-        detenerDetectorActividadVoz();
-
-        if (peerConnection) {
-            try {
-                peerConnection.onicecandidate = null;
-                peerConnection.ontrack = null;
-                peerConnection.onconnectionstatechange = null;
-                peerConnection.close();
-            } catch (e) { /* ignore */ }
-            peerConnection = null;
-        }
-
-        if (localStream) {
-            localStream.getTracks().forEach(track => {
-                try { track.stop(); } catch (e) { /* ignore */ }
-            });
-            localStream = null;
-        }
-
-        if (els.remoteAudio) {
-            els.remoteAudio.srcObject = null;
-        }
-
-        if (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-            window.FirebaseManager.removerParticipanteVoz();
-            window.FirebaseManager.limpiarSenalesVoz();
-        } else {
-            voiceParticipants = {};
-        }
-
-        if (!silent) {
-            agregarAvisoSistema('📴 Te desconectaste del canal de voz.');
-        }
-
-        actualizarUIVoz();
-        actualizarPuntoEstado();
+        inVoice = isMuted = isDeaf = isSpeaking = false; iceQ = [];
+        clearInterval(vadInt); vadInt = null;
+        try { vadCtx?.close(); } catch (_) {} vadCtx = null;
+        try { if (pc) { pc.onicecandidate = pc.ontrack = pc.onconnectionstatechange = null; pc.close(); } } catch (_) {} pc = null;
+        localStream?.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); localStream = null;
+        if (els.audio) els.audio.srcObject = null;
+        if (fbReady()) { fb().removerParticipanteVoz(); fb().limpiarSenalesVoz(); } else voicePeers = {};
+        if (!silent) addNotice('📴 Desconectado del canal de voz.');
+        updateVoiceUI(); updateDot();
     }
 
-    /**
-     * Silencia o activa el micrófono propio
-     */
     function toggleMuteVoz() {
-        if (!inVoiceCall || !localStream) return;
-        isMuted = !isMuted;
-
-        localStream.getAudioTracks().forEach(track => {
-            track.enabled = !isMuted;
-        });
-
-        const miAsiento = (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable())
-            ? window.FirebaseManager.getMiSeat()
-            : 0;
-
-        if (voiceParticipants[`seat_${miAsiento}`]) {
-            voiceParticipants[`seat_${miAsiento}`].muted = isMuted;
-            if (isMuted) voiceParticipants[`seat_${miAsiento}`].speaking = false;
-        }
-
-        if (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-            window.FirebaseManager.registrarParticipanteVoz(obtenerNombreLocal(), isMuted);
-        }
-
-        actualizarUIVoz();
+        if (!inVoice || !localStream) return;
+        isMuted = !isMuted; localStream.getAudioTracks().forEach(t => { t.enabled = !isMuted; });
+        const k = `seat_${mySeat()}`;
+        if (voicePeers[k]) { voicePeers[k].muted = isMuted; if (isMuted) voicePeers[k].speaking = false; }
+        if (fbReady()) fb().registrarParticipanteVoz(getNombre(), isMuted);
+        updateVoiceUI();
     }
 
-    /**
-     * Silencia o activa el audio entrante del rival (Deafen)
-     */
-    function toggleDeafenVoz() {
-        if (!inVoiceCall) return;
-        isDeafened = !isDeafened;
+    function toggleDeafenVoz() { if (!inVoice) return; isDeaf = !isDeaf; if (els.audio) els.audio.muted = isDeaf; updateVoiceUI(); }
 
-        if (els.remoteAudio) {
-            els.remoteAudio.muted = isDeafened;
-        }
-
-        actualizarUIVoz();
+    function createPC() {
+        try { pc?.close(); } catch (_) {}
+        pc = new RTCPeerConnection(RTC_CFG); iceQ = [];
+        localStream?.getTracks().forEach(t => pc.addTrack(t, localStream));
+        pc.onicecandidate = e => { if (e.candidate && fbReady()) fb().enviarCandidatoIceVoz(e.candidate); };
+        pc.ontrack = e => { if (els.audio && e.streams?.[0]) { els.audio.srcObject = e.streams[0]; els.audio.muted = isDeaf; els.audio.play().catch(() => {}); } };
+        pc.onconnectionstatechange = () => { if (pc?.connectionState === 'connected') updateVoiceUI('Conectado en vivo 🔊'); else if (pc && /disconnected|failed/.test(pc.connectionState)) updateVoiceUI('Reconectando audio...'); };
+        return pc;
     }
 
-    /**
-     * Crea y configura la instancia RTCPeerConnection
-     */
-    function crearPeerConnection() {
-        if (peerConnection) {
-            try { peerConnection.close(); } catch (e) { /* ignore */ }
-        }
-
-        peerConnection = new RTCPeerConnection(RTC_CONFIG);
-        remoteIceCandidatesQueue = [];
-
-        // Agregar pistas de nuestro micrófono
-        if (localStream) {
-            localStream.getTracks().forEach(track => {
-                peerConnection.addTrack(track, localStream);
-            });
-        }
-
-        // Enviar candidatos ICE locales por Firebase
-        peerConnection.onicecandidate = (event) => {
-            if (event.candidate && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-                window.FirebaseManager.enviarCandidatoIceVoz(event.candidate);
-            }
-        };
-
-        // Recibir audio remoto del rival
-        peerConnection.ontrack = (event) => {
-            if (els.remoteAudio && event.streams && event.streams[0]) {
-                els.remoteAudio.srcObject = event.streams[0];
-                els.remoteAudio.muted = isDeafened;
-                els.remoteAudio.play().catch(err => {
-                    console.warn('⚠️ Autoplay de audio remoto requiere interacción:', err);
-                });
-            }
-        };
-
-        peerConnection.onconnectionstatechange = () => {
-            if (!peerConnection) return;
-            const state = peerConnection.connectionState;
-            if (state === 'connected') {
-                actualizarUIVoz('Conectado en vivo 🔊');
-            } else if (state === 'disconnected' || state === 'failed') {
-                actualizarUIVoz('Reconectando audio...');
-            }
-        };
-
-        return peerConnection;
+    async function checkRTC() {
+        if (!inVoice || !fbReady() || Object.keys(voicePeers).length < 2 || mySeat() !== 0 || (pc && /connected|connecting/.test(pc.connectionState))) return;
+        try { const c = createPC(), o = await c.createOffer(); await c.setLocalDescription(o); fb().enviarOfertaVoz(o); } catch (_) {}
     }
+    async function flushIce() { if (pc?.remoteDescription) while (iceQ.length) { try { await pc.addIceCandidate(iceQ.shift()); } catch (_) {} } }
 
-    /**
-     * Verifica si hay otro participante en el canal de voz y negocia la llamada.
-     * Convención libre de colisiones: el asiento 0 (Anfitrión) crea la oferta SDP.
-     */
-    async function verificarConexionWebRTC() {
-        if (!inVoiceCall || !isOnlineRoom || !window.FirebaseManager || !window.FirebaseManager.isAvailable()) return;
-
-        const seatsInVoice = Object.keys(voiceParticipants);
-        if (seatsInVoice.length < 2) {
-            // Todavía estamos solos en el canal de voz
-            return;
-        }
-
-        const miAsiento = window.FirebaseManager.getMiSeat();
-        // El asiento menor (normalmente 0) actúa como iniciador de la oferta WebRTC
-        if (miAsiento === 0) {
-            if (peerConnection && (peerConnection.connectionState === 'connected' || peerConnection.connectionState === 'connecting')) {
-                return;
-            }
-            try {
-                const pc = crearPeerConnection();
-                const offer = await pc.createOffer();
-                await pc.setLocalDescription(offer);
-                window.FirebaseManager.enviarOfertaVoz(offer);
-            } catch (e) {
-                console.warn('⚠️ Error al crear oferta WebRTC:', e);
-            }
-        }
-    }
-
-    /**
-     * Procesa una oferta SDP entrante (ejecutado por el invitado / asiento != 0)
-     */
-    async function manejarOfertaRemota(offerData) {
-        const pc = crearPeerConnection();
-        await pc.setRemoteDescription(new RTCSessionDescription({
-            type: offerData.type,
-            sdp: offerData.sdp
-        }));
-        await procesarColaCandidatosIce();
-
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        window.FirebaseManager.enviarRespuestaVoz(answer);
-    }
-
-    async function procesarColaCandidatosIce() {
-        if (!peerConnection || !peerConnection.remoteDescription) return;
-        while (remoteIceCandidatesQueue.length > 0) {
-            const candidate = remoteIceCandidatesQueue.shift();
-            try {
-                await peerConnection.addIceCandidate(candidate);
-            } catch (e) {
-                console.warn('⚠️ Error procesando cola ICE:', e);
-            }
-        }
-    }
-
-    /**
-     * Detector de Actividad de Voz (VAD) mediante Web Audio API
-     * Ilumina el avatar del jugador cuando habla por el micrófono.
-     */
-    function iniciarDetectorActividadVoz(stream) {
-        detenerDetectorActividadVoz();
+    function startVAD(stream) {
+        clearInterval(vadInt); try { vadCtx?.close(); } catch (_) {}
         try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-
-            vadAudioCtx = new AudioCtx();
-            const source = vadAudioCtx.createMediaStreamSource(stream);
-            const analyser = vadAudioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            analyser.smoothingTimeConstant = 0.5;
-            source.connect(analyser);
-
-            const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-            vadInterval = setInterval(() => {
-                if (!inVoiceCall || isMuted) {
-                    actualizarEstadoHablandoLocal(false);
-                    return;
-                }
-                analyser.getByteFrequencyData(dataArray);
-                let sum = 0;
-                for (let i = 0; i < dataArray.length; i++) {
-                    sum += dataArray[i];
-                }
-                const average = sum / dataArray.length;
-                const speakingNow = average > 18; // Umbral de voz activa
-                actualizarEstadoHablandoLocal(speakingNow);
+            const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+            vadCtx = new Ctx(); const an = vadCtx.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.5;
+            vadCtx.createMediaStreamSource(stream).connect(an);
+            const buf = new Uint8Array(an.frequencyBinCount);
+            vadInt = setInterval(() => {
+                let sp = false;
+                if (inVoice && !isMuted) { an.getByteFrequencyData(buf); let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i]; sp = (s / buf.length) > 18; }
+                if (isSpeaking === sp) return;
+                isSpeaking = sp; const k = `seat_${mySeat()}`;
+                if (voicePeers[k]) voicePeers[k].speaking = sp;
+                if (fbReady()) fb().actualizarEstadoHablandoVoz(sp);
+                renderChips();
             }, 220);
-        } catch (e) {
-            // Ignorar si Web Audio API no está disponible
-        }
+        } catch (_) {}
     }
 
-    function detenerDetectorActividadVoz() {
-        if (vadInterval) {
-            clearInterval(vadInterval);
-            vadInterval = null;
-        }
-        if (vadAudioCtx) {
-            try { vadAudioCtx.close(); } catch (e) { /* ignore */ }
-            vadAudioCtx = null;
-        }
-    }
-
-    function actualizarEstadoHablandoLocal(speaking) {
-        if (isCurrentlySpeaking === speaking) return;
-        isCurrentlySpeaking = speaking;
-
-        const miAsiento = (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable())
-            ? window.FirebaseManager.getMiSeat()
-            : 0;
-
-        if (voiceParticipants[`seat_${miAsiento}`]) {
-            voiceParticipants[`seat_${miAsiento}`].speaking = speaking;
-        }
-
-        if (isOnlineRoom && window.FirebaseManager && window.FirebaseManager.isAvailable()) {
-            window.FirebaseManager.actualizarEstadoHablandoVoz(speaking);
-        }
-
-        renderizarChipsParticipantesVoz();
-    }
-
-    /**
-     * Actualiza toda la interfaz de la barra de voz y botones
-     */
-    function actualizarUIVoz(customStatusText = null) {
-        if (!els.voiceBar) return;
-
-        const participantKeys = Object.keys(voiceParticipants || {});
-        const numInVoice = participantKeys.length;
-
-        // Indicador verde pulsante en el botón de la barra superior cuando la voz está activa
-        if (els.voiceActiveBadge) {
-            if (inVoiceCall || numInVoice > 0) {
-                els.voiceActiveBadge.classList.remove('hidden');
-                els.voiceActiveBadge.style.display = 'inline-block';
-            } else {
-                els.voiceActiveBadge.classList.add('hidden');
-                els.voiceActiveBadge.style.display = 'none';
-            }
-        }
-
-        if (inVoiceCall) {
-            els.voiceBar.classList.add('in-call');
-            if (els.voiceJoinBtn) {
-                els.voiceJoinBtn.classList.add('hidden');
-                els.voiceJoinBtn.style.display = 'none';
-            }
-            if (els.voiceActiveControls) {
-                els.voiceActiveControls.classList.remove('hidden');
-                els.voiceActiveControls.style.display = 'flex';
-            }
-
-            if (els.voiceMuteBtn) {
-                els.voiceMuteBtn.textContent = isMuted ? '🔇' : '🎙️';
-                els.voiceMuteBtn.classList.toggle('is-muted', isMuted);
-                els.voiceMuteBtn.title = isMuted ? 'Activar micrófono' : 'Silenciar micrófono';
-            }
-
-            if (els.voiceDeafenBtn) {
-                els.voiceDeafenBtn.textContent = isDeafened ? '🔈' : '🔊';
-                els.voiceDeafenBtn.classList.toggle('is-deafened', isDeafened);
-                els.voiceDeafenBtn.title = isDeafened ? 'Activar audio entrante' : 'Silenciar audio entrante';
-            }
-
-            if (els.voiceStatusLabel) {
-                if (customStatusText) {
-                    els.voiceStatusLabel.textContent = customStatusText;
-                } else if (!isOnlineRoom) {
-                    els.voiceStatusLabel.textContent = isMuted ? 'Micrófono silenciado' : 'Voz activa (Local)';
-                } else if (numInVoice > 1) {
-                    els.voiceStatusLabel.textContent = isMuted ? 'En llamada (Silenciado)' : 'En llamada de voz 🔊';
-                } else {
-                    els.voiceStatusLabel.textContent = 'Esperando al rival en voz...';
-                }
-            }
+    function updateVoiceUI(custom = null) {
+        if (!els.vBar) return;
+        const n = Object.keys(voicePeers).length;
+        setVis(els.vBadge, inVoice || n > 0, 'inline-block');
+        els.vBar.classList.toggle('in-call', inVoice);
+        setVis(els.vJoin, !inVoice, 'flex'); setVis(els.vCtrls, inVoice, 'flex');
+        if (inVoice) {
+            if (els.vMute) { els.vMute.textContent = isMuted ? '🔇' : '🎙️'; els.vMute.classList.toggle('is-muted', isMuted); }
+            if (els.vDeaf) { els.vDeaf.textContent = isDeaf ? '🔈' : '🔊'; els.vDeaf.classList.toggle('is-deafened', isDeaf); }
+            if (els.vLabel) els.vLabel.textContent = custom || (!isOnline ? (isMuted ? 'Micrófono silenciado' : 'Voz activa (Local)') : (n > 1 ? (isMuted ? 'En llamada (Silenciado)' : 'En llamada de voz 🔊') : 'Esperando al rival...'));
         } else {
-            els.voiceBar.classList.remove('in-call');
-            if (els.voiceJoinBtn) {
-                els.voiceJoinBtn.classList.remove('hidden');
-                els.voiceJoinBtn.style.display = 'flex';
-                const textEl = els.voiceJoinBtn.querySelector('.voice-btn-text');
-                if (textEl) {
-                    textEl.textContent = numInVoice > 0 ? 'Unirse a la llamada' : 'Conectar Voz';
-                }
-            }
-            if (els.voiceActiveControls) {
-                els.voiceActiveControls.classList.add('hidden');
-                els.voiceActiveControls.style.display = 'none';
-            }
-
-            if (els.voiceStatusLabel) {
-                if (numInVoice > 0) {
-                    els.voiceStatusLabel.textContent = `🎙️ ${numInVoice} jugador(es) en el canal de voz`;
-                } else {
-                    els.voiceStatusLabel.textContent = 'Canal de voz disponible';
-                }
-            }
+            const t = els.vJoin?.querySelector('.voice-btn-text'); if (t) t.textContent = n > 0 ? 'Unirse a la llamada' : 'Conectar Voz';
+            if (els.vLabel) els.vLabel.textContent = n > 0 ? `🎙️ ${n} jugador(es) en voz` : 'Canal de voz disponible';
         }
-
-        renderizarChipsParticipantesVoz();
-        actualizarPuntoEstado();
+        renderChips(); updateDot();
     }
 
-    function renderizarChipsParticipantesVoz() {
-        if (!els.voiceUsersList) return;
-        const participantKeys = Object.keys(voiceParticipants || {});
-
-        if (participantKeys.length === 0) {
-            els.voiceUsersList.classList.add('hidden');
-            els.voiceUsersList.style.display = 'none';
-            els.voiceUsersList.innerHTML = '';
-            return;
-        }
-
-        els.voiceUsersList.classList.remove('hidden');
-        els.voiceUsersList.style.display = 'flex';
-        els.voiceUsersList.innerHTML = '';
-
-        participantKeys.forEach(key => {
-            const p = voiceParticipants[key];
-            if (!p) return;
-
-            const chip = document.createElement('div');
-            const chipClasses = ['voice-user-chip'];
-            if (p.speaking && !p.muted) chipClasses.push('is-speaking');
-            if (p.muted) chipClasses.push('is-muted');
-            chip.className = chipClasses.join(' ');
-
-            const dot = document.createElement('span');
-            dot.className = 'voice-speaking-dot';
-
-            const nameSpan = document.createElement('span');
-            nameSpan.textContent = `${sanitizarTexto(p.nombre || 'Jugador')} ${p.muted ? '🔇' : ''}`;
-
-            chip.appendChild(dot);
-            chip.appendChild(nameSpan);
-            els.voiceUsersList.appendChild(chip);
+    function renderChips() {
+        if (!els.vUsers) return;
+        const keys = Object.keys(voicePeers); els.vUsers.innerHTML = ''; setVis(els.vUsers, keys.length > 0, 'flex');
+        keys.forEach(k => {
+            const p = voicePeers[k]; if (!p) return;
+            const ch = document.createElement('div'); ch.className = `voice-user-chip${p.speaking && !p.muted ? ' is-speaking' : ''}${p.muted ? ' is-muted' : ''}`;
+            const d = document.createElement('span'); d.className = 'voice-speaking-dot';
+            const nm = document.createElement('span'); nm.textContent = `${clean(p.nombre || 'Jugador')} ${p.muted ? '🔇' : ''}`;
+            ch.append(d, nm); els.vUsers.appendChild(ch);
         });
     }
 
-    // Inicializar automáticamente cuando el DOM esté listo
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
-
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
     return {
-        init,
-        habilitarChat,
-        enviarMensaje,
-        recibirMensajeRemoto,
-        limpiarHistorial,
-        openDrawer,
-        closeDrawer,
-        toggleDrawer,
-        iniciarLlamadaVoz,
-        colgarLlamadaVoz,
-        toggleMuteVoz,
-        toggleDeafenVoz,
-        registrarEventoMano,
-        reiniciarHistorialMano,
-        switchTab,
-        cambiarTab: switchTab,
-        getHistorialMano: () => [...handHistory],
-        getUnreadCount: () => unreadCount,
-        isOpen: () => isOpen
+        init, habilitarChat, enviarMensaje, recibirMensajeRemoto, limpiarHistorial, openDrawer, closeDrawer, toggleDrawer,
+        iniciarLlamadaVoz, colgarLlamadaVoz, toggleMuteVoz, toggleDeafenVoz, registrarEventoMano, reiniciarHistorialMano,
+        switchTab, cambiarTab: switchTab, getHistorialMano: () => [...handHistory], getUnreadCount: () => unread, isOpen: () => isOpen
     };
 })();
