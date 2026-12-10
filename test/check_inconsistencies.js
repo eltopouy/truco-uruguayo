@@ -25,7 +25,7 @@ if (duplicates === 0) {
 }
 
 // 2. Verificar que todos los document.getElementById en los archivos JS existan en index.html o se creen dinámicamente
-const jsFiles = ['js/app.js', 'js/chatmanager.js', 'js/firebasemanager.js', 'js/gamestatemanager.js', 'js/soundmanager.js', 'js/uimanager.js'];
+const jsFiles = ['js/app.js', 'js/chatmanager.js', 'js/firebasemanager.js', 'js/gamestatemanager.js', 'js/soundmanager.js', 'js/statsmanager.js', 'js/uimanager.js'];
 const dynamicCreatedIds = new Set([
     'lobby-espera', 'lobby-codigo', 'lobby-tipo', 'estado-rival', 'chat-remote-typing',
     'modal-game-context', 'info-text-extra', 'btn-info-extra', 'btn-info-context'
@@ -52,6 +52,10 @@ if (missingCount === 0) {
 const assetFiles = [
     'assets/thumb.jpg',
     'assets/cards_tatu/carta_reverso.png',
+    'assets/cards/back_blue.png',
+    'assets/cards/back_red.png',
+    'assets/cards/Espada_1.png',
+    'assets/cards_tatu/The_Velvet_Shuffle.mp3',
     'assets/audio_voices/truco.mp3',
     'assets/audio_voices/retruco.mp3',
     'assets/audio_voices/vale_4.mp3',

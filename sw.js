@@ -1,13 +1,14 @@
-// Service Worker PWA — Truco Uruguayo v2.9.0
-const CACHE_NAME = 'truco-uy-v2.9.0';
-const V = '2.9.0';
+// Service Worker PWA — Truco Uruguayo v2.10.0
+const CACHE_NAME = 'truco-uy-v2.10.0';
+const V = '2.10.0';
 const VOICES = ['truco', 'retruco', 'vale_4', 'envido', 'real_envido', 'falta_envido', 'flor', 'contra_flor', 'contra_flor_al_resto', 'con_flor_me_achico', 'quiero', 'no_quiero', 'son_buenas', 'me_voy_al_mazo'];
 const PRECACHE_ASSETS = [
     '/', '/index.html', '/manifest.json',
-    `/css/style.css?v=${V}`, `/js/soundmanager.js?v=${V}`, `/js/uimanager.js?v=${V}`,
+    `/css/style.css?v=${V}`, `/js/soundmanager.js?v=${V}`, `/js/statsmanager.js?v=${V}`, `/js/uimanager.js?v=${V}`,
     `/js/gamestatemanager.js?v=${V}`, `/js/firebasemanager.js?v=${V}`, `/js/chatmanager.js?v=${V}`, `/js/app.js?v=${V}`,
     '/assets/icons/favicon-64.png', '/assets/icons/icon-192.png', '/assets/icons/icon-512.png',
     '/assets/thumb.jpg', '/assets/cards_tatu/carta_reverso.png',
+    '/assets/cards/back_blue.png', '/assets/cards/back_red.png',
     ...VOICES.map(v => `/assets/audio_voices/${v}.mp3`)
 ];
 

@@ -33,6 +33,14 @@ const assert = require('assert');
         browser = await chromium.launch({ headless: true });
         const filePath = 'file://' + path.resolve(__dirname, '../index.html').replace(/\\/g, '/');
 
+        const dismissModals = async (page) => {
+            for (let attempt = 0; attempt < 4 && await page.isVisible('#modal-custom'); attempt++) {
+                const btnOk = await page.$('#modal-buttons button:last-child');
+                if (btnOk) await btnOk.click();
+                await page.waitForTimeout(300);
+            }
+        };
+
         // TEST 1: Carga de Pantalla de Inicio
         await runTest('Pantalla de inicio carga correctamente y opciones son visibles', async () => {
             const page = await browser.newPage();
@@ -75,13 +83,8 @@ const assert = require('assert');
             const muestraVisible = await page.isVisible('.card-muestra');
             assert.strictEqual(muestraVisible, true, 'La muestra debe estar visible');
 
-            // Si saltó alerta de Flor automática, cerrarla
-            const isModalVisible = await page.isVisible('#modal-custom');
-            if (isModalVisible) {
-                const btnOk = await page.$('#modal-buttons button');
-                if (btnOk) await btnOk.click();
-                await page.waitForTimeout(400);
-            }
+            // Si saltó alerta de Flor automática o Choque de Flores, cerrarla
+            await dismissModals(page);
 
             // Simular jugar una carta (clic en la primera carta)
             const freshCards = await page.$$('.player-hand .card');
@@ -155,13 +158,8 @@ const assert = require('assert');
                 }, { timeout: 5000 });
                 await page.waitForTimeout(1500);
 
-                // Si saltó modal de Flor, cerrarlo
-                const isModal = await page.isVisible('#modal-custom');
-                if (isModal) {
-                    const btnOk = await page.$('#modal-buttons button');
-                    if (btnOk) await btnOk.click();
-                    await page.waitForTimeout(300);
-                }
+                // Si saltó modal de Flor o Choque de Flores, cerrarlo
+                await dismissModals(page);
 
                 // 1. Panel de acciones flotante y elevado del fondo
                 const actionsPanel = await page.waitForSelector('#actions-panel');
@@ -199,12 +197,8 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2000);
 
-            // Cerrar posible alerta automática de Flor antes de abrir el menú hamburguesa
-            if (await page.isVisible('#modal-custom')) {
-                const btnOk = await page.$('#modal-buttons button');
-                if (btnOk) await btnOk.click();
-                await page.waitForTimeout(300);
-            }
+            // Cerrar posible(s) alerta(s) automática(s) de Flor antes de abrir el menú hamburguesa
+            await dismissModals(page);
 
             // Abrir menú hamburguesa en la esquina superior derecha y acceder a señas
             const btnMenu = page.locator('#btn-menu-hamburguesa');
@@ -291,13 +285,8 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2000);
 
-            // Cerrar cualquier modal que haya saltado (ej. Flor)
-            const isModal = await page.isVisible('#modal-custom');
-            if (isModal) {
-                const btnOk = await page.$('#modal-buttons button');
-                if (btnOk) await btnOk.click();
-                await page.waitForTimeout(400);
-            }
+            // Cerrar cualquier modal que haya saltado (ej. Flor o Choque de Flores)
+            await dismissModals(page);
 
             // Identificar cartas antes del arrastre
             const ordenInicial = await page.evaluate(() => {
@@ -514,16 +503,21 @@ const assert = require('assert');
             assert.strictEqual(drawerStateBeforeClick.display, 'none', 'El cajón de chat debe tener display:none hasta que se abra');
             assert.strictEqual(drawerStateBeforeClick.insideTable, false, 'El cajón de chat debe estar fuera de #game-table para no afectar el paño');
 
-            // 0. Verificar que el botón de chat en la barra superior tiene solo ícono y no texto "Chat"
+            // 0. Verificar que existe UN ÚNICO botón de chat (#btn-chat-toggle) con solo ícono y SIN mate flotante
+            const chatTriggerCount = await page.evaluate(() => ({
+                hasFloatingBtn: Boolean(document.getElementById('floating-chat-btn')),
+                hasMateContainer: Boolean(document.querySelector('.mate-container')),
+                topChatVisible: window.getComputedStyle(document.getElementById('btn-chat-toggle')).display !== 'none'
+            }));
+            assert.strictEqual(chatTriggerCount.hasFloatingBtn, false, 'No debe existir botón duplicado #floating-chat-btn');
+            assert.strictEqual(chatTriggerCount.hasMateContainer, false, 'No debe existir el elemento .mate-container en pantalla');
+            assert.strictEqual(chatTriggerCount.topChatVisible, true, 'El único botón de chat (#btn-chat-toggle) debe ser visible en partida');
+
             const topChatBtnText = await page.textContent('#btn-chat-toggle-inner');
             assert(topChatBtnText.includes('💬'), 'El botón superior de chat debe contener el emoji 💬');
             assert(!topChatBtnText.includes('Chat'), 'El botón superior de chat NO debe contener la palabra "Chat"');
 
-            // 1. Verificar que el botón flotante de chat está visible en escritorio y con punto verde
-            const floatingBtnVisible = await page.isVisible('#floating-chat-btn');
-            assert.strictEqual(floatingBtnVisible, true, 'El botón flotante de chat debe estar visible en partida');
-
-            const dotClassesInitial = await page.getAttribute('#chat-status-dot', 'class');
+            const dotClassesInitial = await page.getAttribute('#top-chat-status-dot', 'class');
             assert(dotClassesInitial.includes('dot-verde'), 'El punto de estado inicial debe ser verde (dot-verde)');
 
             // 2. Simular llegada de un mensaje remoto con el cajón cerrado -> punto amarillo + badge
@@ -540,10 +534,10 @@ const assert = require('assert');
             });
             await page.waitForTimeout(200);
 
-            const dotClassesUnread = await page.getAttribute('#chat-status-dot', 'class');
+            const dotClassesUnread = await page.getAttribute('#top-chat-status-dot', 'class');
             assert(dotClassesUnread.includes('dot-amarillo'), 'El punto de estado debe pasar a amarillo al recibir mensaje sin leer');
 
-            const unreadText = await page.textContent('#chat-unread-badge');
+            const unreadText = await page.textContent('#chat-badge');
             assert.strictEqual(unreadText.trim(), '1', 'El badge de no leídos debe mostrar 1');
 
             // Verificar que apareció burbuja flotante en la mesa
@@ -551,7 +545,7 @@ const assert = require('assert');
             assert(speechPops.length >= 1, 'Debe mostrarse la burbuja flotante sobre la mesa');
 
             // 3. Abrir el cajón de chat y verificar que limpia no leídos y vuelve a verde
-            await page.click('#floating-chat-btn');
+            await page.click('#btn-chat-toggle');
             await page.waitForTimeout(200);
 
             const drawerVisible = await page.isVisible('#chat-drawer');
@@ -560,7 +554,7 @@ const assert = require('assert');
             const drawerPos = await page.evaluate(() => window.getComputedStyle(document.getElementById('chat-drawer')).position);
             assert.strictEqual(drawerPos, 'fixed', 'El cajón de chat debe renderizarse como overlay fixed');
 
-            const dotClassesOpen = await page.getAttribute('#chat-status-dot', 'class');
+            const dotClassesOpen = await page.getAttribute('#top-chat-status-dot', 'class');
             assert(dotClassesOpen.includes('dot-verde'), 'El punto debe volver a verde al abrir el cajón');
 
             // 4. Enviar una reacción rápida y luego un mensaje de texto (respetando cooldown de 900ms)
@@ -658,12 +652,8 @@ const assert = require('assert');
             await page.click('text=1 vs 1');
             await page.waitForTimeout(2000);
 
-            // Cerrar posible alerta automática de Flor antes de abrir el cajón de chat
-            if (await page.isVisible('#modal-custom')) {
-                const btnOk = await page.$('#modal-buttons button');
-                if (btnOk) await btnOk.click();
-                await page.waitForTimeout(300);
-            }
+            // Cerrar posible(s) alerta(s) de Flor antes de abrir el cajón de chat
+            await dismissModals(page);
 
             // 1. Verificar dimensiones y elevación de mini-bazas
             const bazasMetrics = await page.evaluate(() => {
@@ -766,12 +756,7 @@ const assert = require('assert');
             await page.waitForTimeout(2000);
 
             // Cerrar cualquier modal automático si apareció
-            const isModal = await page.isVisible('#modal-custom');
-            if (isModal) {
-                const btnOk = await page.$("#modal-buttons button");
-                if (btnOk) await btnOk.click();
-                await page.waitForTimeout(300);
-            }
+            await dismissModals(page);
 
             // Asegurar que estamos en fase inicial para cantar envido (mano 3 cartas, sin flor)
             await page.evaluate(() => {
@@ -789,6 +774,8 @@ const assert = require('assert');
                     { valor: 5, palo: 'Copa', esPieza: false, poder: 2 },
                     { valor: 4, palo: 'Oro', esPieza: false, poder: 1 }
                 ];
+                window.game.players[0].initialHand = [...window.game.players[0].hand];
+                window.game.players[1].initialHand = [...window.game.players[1].hand];
                 window.game.manoJugador = window.game.players[0].hand;
                 window.game.manoOponente = window.game.players[1].hand;
                 window.renderJuego();
@@ -835,6 +822,255 @@ const assert = require('assert');
             // Verificar que el estado del juego registró envidoCantado = true
             const envidoCantado = await page.evaluate(() => window.game.envidoCantado);
             assert.strictEqual(envidoCantado, true, 'El envido debe quedar marcado como cantado');
+
+            await page.close();
+        });
+
+        // TEST 15: Overlay de Sincronización (no oscurece ni se queda colgado) y cierre de modales con Escape
+        await runTest('Sincronización multijugador: no oscurece la mesa, se desbloquea aunque anime reparto y Escape resuelve modales', async () => {
+            const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+            await page.route('**/*.firebaseio.com/**', route => route.abort());
+            await page.goto(filePath);
+            await page.click('text=1 vs 1');
+            await page.waitForTimeout(1800);
+
+            for (let attempt = 0; attempt < 4 && await page.isVisible('#modal-custom'); attempt++) {
+                const btnOk = await page.$('#modal-buttons button:last-child');
+                if (btnOk) await btnOk.click();
+                await page.waitForTimeout(300);
+            }
+
+            // 1. Activar bloqueo de sincronización simulado y verificar que NO oscurece ni desenfoca la mesa
+            const syncStyles = await page.evaluate(() => {
+                window.modoJuego = 'multiplayer';
+                window.isAwaitingStateSync = true;
+                window.toggleSyncOverlay(true);
+                window.updateSyncUIState();
+                const tbl = document.getElementById('game-table');
+                const ov = document.getElementById('overlay-sync');
+                const csTbl = window.getComputedStyle(tbl);
+                const csOv = window.getComputedStyle(ov);
+                return {
+                    hasSyncLocked: tbl.classList.contains('sync-locked'),
+                    tableOpacity: csTbl.opacity,
+                    tableFilter: csTbl.filter,
+                    overlayDisp: csOv.display
+                };
+            });
+            assert.strictEqual(syncStyles.hasSyncLocked, true);
+            assert.strictEqual(syncStyles.overlayDisp, 'flex');
+            assert.strictEqual(syncStyles.tableOpacity, '1', 'sync-locked NO debe oscurecer la mesa');
+            assert.strictEqual(syncStyles.tableFilter, 'none', 'sync-locked NO debe desenfocar ni poner escala de grises');
+
+            // 2. Desbloquear durante isAnimatingDeal === true debe remover sync-locked y ocultar overlay-sync
+            const afterUnlock = await page.evaluate(() => {
+                window.isAnimatingDeal = true;
+                window.desbloquearSyncLocal(false);
+                window.isAnimatingDeal = false;
+                const tbl = document.getElementById('game-table');
+                const ov = document.getElementById('overlay-sync');
+                return {
+                    awaiting: window.isAwaitingStateSync,
+                    hasSyncLocked: tbl.classList.contains('sync-locked'),
+                    overlayDisp: window.getComputedStyle(ov).display
+                };
+            });
+            assert.strictEqual(afterUnlock.awaiting, false);
+            assert.strictEqual(afterUnlock.hasSyncLocked, false, 'desbloquearSyncLocal debe limpiar sync-locked incluso durante reparto');
+            assert.strictEqual(afterUnlock.overlayDisp, 'none', 'overlay-sync debe quedar oculto al desbloquear');
+
+            // 3. Alerta de espera en partida no oscurece el fondo y Escape resuelve confirm sin quedar colgado
+            const modalBg = await page.evaluate(() => {
+                window.UI.alert('🗣️ Tú: ¡Truco!<br>(Esperando...)');
+                return window.getComputedStyle(document.getElementById('overlay-custom')).backgroundColor;
+            });
+            assert.strictEqual(modalBg, 'rgba(0, 0, 0, 0)', 'Alerta en partida no debe oscurecer todo');
+            await page.keyboard.press('Escape');
+
+            const confirmResolved = await page.evaluate(async () => {
+                const p = window.UI.confirm('¿Querés Truco?', 'Truco');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                return await p;
+            });
+            assert.strictEqual(confirmResolved, false, 'Presionar Escape debe resolver UI.confirm a false inmediatamente');
+
+            await page.close();
+        });
+
+        // TEST 16: Zoom en escritorio (rueda del mouse) y táctil (pellizco con dos dedos) + botón restablecer
+        await runTest('Zoom del paño: rueda del mouse y gesto táctil de dedos acercan/alejan y permiten restablecer al 100%', async () => {
+            const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+            await page.route('**/*.firebaseio.com/**', route => route.abort());
+            await page.goto(filePath);
+            await page.click('text=1 vs 1');
+            await page.waitForTimeout(1800);
+            await dismissModals(page);
+
+            // 1. Scroll del mouse hacia arriba -> acerca (> 1.0x)
+            await page.mouse.move(640, 400);
+            await page.mouse.wheel(0, -300);
+            await page.waitForTimeout(150);
+            const afterWheelIn = await page.evaluate(() => ({
+                zoom: window.TableZoom.getState().zoom,
+                resetVisible: window.getComputedStyle(document.getElementById('btn-reset-zoom')).display !== 'none',
+                stageTransform: document.getElementById('table-zoom-stage').style.transform
+            }));
+            assert(afterWheelIn.zoom > 1.1, `Rueda hacia arriba debe acercar (zoom actual: ${afterWheelIn.zoom})`);
+            assert.strictEqual(afterWheelIn.resetVisible, true, 'Botón restablecer zoom debe mostrarse al hacer zoom');
+            assert(afterWheelIn.stageTransform.includes('scale('), 'table-zoom-stage debe aplicar escala');
+
+            // 2. Clic en restablecer vuelve a 1.0x y oculta el botón
+            await page.click('#btn-reset-zoom');
+            await page.waitForTimeout(100);
+            assert.strictEqual(await page.evaluate(() => window.TableZoom.getState().zoom), 1);
+            assert.strictEqual(await page.isVisible('#btn-reset-zoom'), false);
+
+            // 3. Scroll del mouse hacia abajo -> aleja (< 1.0x)
+            await page.mouse.wheel(0, 260);
+            await page.waitForTimeout(150);
+            const afterWheelOut = await page.evaluate(() => window.TableZoom.getState().zoom);
+            assert(afterWheelOut < 0.95, `Rueda hacia abajo debe alejar (zoom actual: ${afterWheelOut})`);
+            await page.click('#btn-reset-zoom');
+            await page.close();
+
+            // 4. Pantalla táctil: gesto de pellizco con 2 dedos (TouchEvent)
+            const mobilePage = await browser.newPage({
+                viewport: { width: 390, height: 844 },
+                isMobile: true,
+                hasTouch: true
+            });
+            await mobilePage.route('**/*.firebaseio.com/**', route => route.abort());
+            await mobilePage.goto(filePath);
+            await mobilePage.click('text=1 vs 1');
+            await mobilePage.waitForTimeout(1800);
+            await dismissModals(mobilePage);
+
+            const pinchResult = await mobilePage.evaluate(() => {
+                const tbl = document.getElementById('game-table');
+                const mkTouch = (id, x, y) => new Touch({ identifier: id, target: tbl, clientX: x, clientY: y, pageX: x, pageY: y });
+                tbl.dispatchEvent(new TouchEvent('touchstart', {
+                    touches: [mkTouch(1, 150, 420), mkTouch(2, 240, 420)],
+                    targetTouches: [mkTouch(1, 150, 420), mkTouch(2, 240, 420)],
+                    changedTouches: [mkTouch(1, 150, 420), mkTouch(2, 240, 420)],
+                    bubbles: true, cancelable: true
+                }));
+                tbl.dispatchEvent(new TouchEvent('touchmove', {
+                    touches: [mkTouch(1, 100, 420), mkTouch(2, 290, 420)],
+                    targetTouches: [mkTouch(1, 100, 420), mkTouch(2, 290, 420)],
+                    changedTouches: [mkTouch(1, 100, 420), mkTouch(2, 290, 420)],
+                    bubbles: true, cancelable: true
+                }));
+                const zoomedIn = window.TableZoom.getState().zoom;
+                tbl.dispatchEvent(new TouchEvent('touchmove', {
+                    touches: [mkTouch(1, 165, 420), mkTouch(2, 225, 420)],
+                    targetTouches: [mkTouch(1, 165, 420), mkTouch(2, 225, 420)],
+                    changedTouches: [mkTouch(1, 165, 420), mkTouch(2, 225, 420)],
+                    bubbles: true, cancelable: true
+                }));
+                const zoomedOut = window.TableZoom.getState().zoom;
+                tbl.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [], bubbles: true }));
+                return { zoomedIn, zoomedOut };
+            });
+            assert(pinchResult.zoomedIn > 1.3, `Separar dedos debe acercar (zoom=${pinchResult.zoomedIn})`);
+            assert(pinchResult.zoomedOut < 0.9, `Juntar dedos debe alejar (zoom=${pinchResult.zoomedOut})`);
+            await mobilePage.close();
+        });
+
+        // TEST 17: Fósforos SVG, placas de turno/MANO, Última Baza, Barajas/Paño, Sin Flor, Estadísticas y Atajos de Zoom
+        await runTest('Tanteador de fósforos, turno/MANO, última baza, personalización de baraja/paño y estadísticas funcionan', async () => {
+            const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+            await page.route('**/*.firebaseio.com/**', route => route.abort());
+            await page.goto(filePath);
+            await page.click('text=1 vs 1');
+            await page.waitForTimeout(1800);
+            await dismissModals(page);
+
+            // 1. Píldora de apuesta y placas de asiento con insignia MANO y turno activo
+            const hud = await page.evaluate(() => ({
+                betText: document.getElementById('bet-pill')?.innerText || '',
+                seat0: document.getElementById('seat-badge-0')?.innerText || '',
+                seat1: document.getElementById('seat-badge-1')?.innerText || '',
+                turn0: document.getElementById('seat-badge-0')?.classList.contains('is-turn')
+            }));
+            assert(hud.betText.includes('1 pt'), `Píldora de apuesta debe mostrar 1 pt inicial: ${hud.betText}`);
+            assert(hud.seat0.includes('MANO'), `Asiento 0 debe indicar MANO en 1ra ronda: ${hud.seat0}`);
+            assert.strictEqual(hud.turn0, true, 'Asiento 0 debe tener indicador de turno activo');
+
+            // 2. Tanteador gráfico de fósforos (17 pts en partida a 30 = 15 malas (3 grupos) + 2 buenas (1 grupo) = 4 SVGs)
+            await page.evaluate(() => {
+                window.game.puntosPartido.jugador = 17;
+                window.game.puntosPartido.oponente = 8;
+                window.renderJuego();
+                window.toggleMarcadorGlobal(true);
+            });
+            await page.waitForTimeout(200);
+            const fosf = await page.evaluate(() => ({
+                visible: document.getElementById('modal-marcador').style.display === 'block',
+                yoSvgs: document.querySelectorAll('#fosforos-jugador svg.fosforo-svg').length,
+                rivSvgs: document.querySelectorAll('#fosforos-oponente svg.fosforo-svg').length
+            }));
+            assert.strictEqual(fosf.visible, true, 'El modal de fósforos debe abrirse');
+            assert.strictEqual(fosf.yoSvgs, 4, `17 pts (15 malas + 2 buenas) deben dibujar 4 grupos SVG, midió ${fosf.yoSvgs}`);
+            assert.strictEqual(fosf.rivSvgs, 2, `8 pts deben dibujar 2 grupos SVG, midió ${fosf.rivSvgs}`);
+            await page.click('#btn-cerrar-marcador');
+
+            // 3. Visor de última baza jugada tras completar 1 baza
+            await page.evaluate(() => {
+                window.game.turnoSeat = 0;
+                window.game.jugarCarta(0, 0);
+                window.game.turnoSeat = 1;
+                window.game.jugarCarta(1, 0);
+                window.game.evaluarMesa();
+                window.renderJuego();
+            });
+            await page.click('#mini-bazas');
+            await page.waitForTimeout(150);
+            const popInfo = await page.evaluate(() => ({
+                visible: document.getElementById('last-trick-popover').style.display === 'block',
+                miniCards: document.querySelectorAll('#last-trick-popover .mini-card').length
+            }));
+            assert.strictEqual(popInfo.visible, true, 'El popover de última baza debe abrirse al tocar mini-bazas');
+            assert.strictEqual(popInfo.miniCards, 2, 'Debe mostrar las 2 cartas de la última baza');
+            await page.keyboard.press('Escape');
+
+            // 4. Personalización: Baraja Clásica, Dorso Azul, Paño Azul, Límite 15 y Sin Flor
+            await page.evaluate(() => window.abrirConfig());
+            await page.selectOption('#config-limite', '15');
+            await page.selectOption('#config-deck', 'clasica');
+            await page.selectOption('#config-back', 'azul');
+            await page.selectOption('#config-felt', 'azul');
+            await page.uncheck('#config-con-flor');
+            await page.evaluate(() => window.guardarConfig());
+            await page.waitForTimeout(200);
+
+            const custom = await page.evaluate(() => {
+                const bg = document.querySelector('.player-hand .card')?.style.backgroundImage || '';
+                return {
+                    felt: document.getElementById('game-table').dataset.felt,
+                    florTxt: document.getElementById('flor-pts').innerText,
+                    bg,
+                    backVar: getComputedStyle(document.documentElement).getPropertyValue('--card-back-url')
+                };
+            });
+            assert.strictEqual(custom.felt, 'azul', 'El tema del paño debe cambiar a azul');
+            assert.strictEqual(custom.florTxt, 'Desactivada', 'Con Flor desactivada debe mostrar Desactivada');
+            assert(custom.bg.includes('assets/cards/'), `La baraja clásica debe cargar desde assets/cards/: ${custom.bg}`);
+            assert(custom.backVar.includes('back_blue.png'), `El dorso azul debe actualizar --card-back-url: ${custom.backVar}`);
+
+            // 5. Atajos de teclado de zoom (+, -, 0) y modal de Estadísticas
+            await page.keyboard.press('=');
+            const zoomedIn = await page.evaluate(() => window.TableZoom.getState().zoom);
+            assert(zoomedIn > 1.1, `Atajo +/= debe acercar el tablero (zoom=${zoomedIn})`);
+            await page.keyboard.press('0');
+            assert.strictEqual(await page.evaluate(() => window.TableZoom.getState().zoom), 1);
+
+            await page.evaluate(() => window.abrirStats());
+            const statsUi = await page.evaluate(() => ({
+                visible: document.getElementById('modal-stats').style.display === 'block',
+                achCount: document.querySelectorAll('#stats-body .ach-card').length
+            }));
+            assert.strictEqual(statsUi.visible, true, 'El modal de estadísticas debe abrirse');
+            assert.strictEqual(statsUi.achCount, 8, 'Debe mostrar los 8 logros criollos');
 
             await page.close();
         });

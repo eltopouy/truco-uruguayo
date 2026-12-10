@@ -1,7 +1,7 @@
 {
-  "name": "Truco Uruguayo Premium",
+  "name": "Truco Uruguayo",
   "short_name": "Truco UY",
-  "description": "El mejor simulador de Truco Uruguayo online. Jugá contra la IA o con amigos en salas multijugador con reglas charrúas auténticas.",
+  "description": "Jugá al Truco Uruguayo online gratis y sin publicidad. Contra la IA o con amigos en salas multijugador con reglas charrúas auténticas.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

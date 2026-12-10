@@ -4,6 +4,49 @@ Todas las mejoras notables y correcciones aplicadas al proyecto se documentan en
 
 ---
 
+## [v2.10.0] - 2026-12-10
+
+### 🃏 Mesa Viva, Fósforos SVG, Barajas Alternativas, Audio Offline y Progresión Charrúa
+
+- **Lectura Táctica de Mesa y Fósforos Tradicionales (`index.html`, `css/style.css`, `js/app.js`, `js/gamestatemanager.js`)**:
+  - Nuevo **Tanteador Gráfico de Fósforos SVG** agrupados de 5 en 5 en *Malas* y *Buenas* (`renderFosforosSVG`), accesible desde `#mini-marcador` y el menú, con opción de dejar el mini-marcador fijado en pantalla (`#marcador-pin-toggle`).
+  - Placas por asiento (`#seat-badge-0..3`) para modos 1v1 y 2v2 indicando turno activo e insignia `✋ MANO`, junto con la píldora de apuesta actual (`#bet-pill`).
+  - Animación de lanzamiento al paño (`.card-played-enter`), resaltado dorado/ámbar sobre el ganador o parda en cada baza, **visor de Última Baza** (`#last-trick-popover` al tocar `#mini-bazas`, respaldado por `game.ultimaBaza`), e **inspección rápida de carta** mediante clic derecho o pulsación larga (`#card-inspect-tip`).
+- **Personalización con Assets Locales y Audio 100% Offline (`js/soundmanager.js`, `assets/cards/`, `sw.js`)**:
+  - Selectores persistentes en `#modal-config` para **Baraja** (*Tatú Pixel* vs *Española Clásica*), **Dorso** (*Tatú*, *Azul*, *Rojo*) y **4 temas de paño** (*Verde*, *Azul*, *Borgoña*, *Madera*).
+  - Efectos de cartas y notificaciones (`card-play`, `card-deal`, `win-baza`, `loss`, `chat-message`, `achievement`) sintetizados localmente vía Web Audio API sin URLs externas, control de volumen general y **Música ambiente opcional** (`The_Velvet_Shuffle.mp3`) con atenuación automática en llamadas de voz WebRTC.
+  - Integración completa de las 4 voces previamente inactivas en disco: `contra_flor`, `contra_flor_al_resto`, `con_flor_me_achico` y `son_buenas`.
+- **Reglas Configurables, IA 3 Niveles, Estadísticas y Calidad de Vida (`js/statsmanager.js`, `js/firebasemanager.js`, `js/app.js`)**:
+  - Límites de **15 / 30 / 40 pts**, toggle **Con Flor / Sin Flor** (sincronizado en salas online), cadena **Envido → Envido (4 pts)**, **Contra Flor (6 pts)**, 3 niveles de dificultad para bots (*Novato / Charrúa / Taita*) y cantos de *Retruco / Vale 4* por iniciativa de la IA.
+  - Nuevo módulo [js/statsmanager.js](file:///C:/Users/Andrés/.gemini/antigravity/scratch/truco_uruguayo/js/statsmanager.js) con métricas acumuladas por modo y **8 logros criollos** con notificación toast (`#achievement-toast`) y modal `#modal-stats`.
+  - Botón `📲 Compartir` en lobby online (`navigator.share` con fallback), contador de serie en revancha, guía de atajos (`#modal-atajos`) y atajos de zoom `+` / `-` / `0`.
+- **Verificación Extendida (`test/properties.test.js`, `test/browser.test.js`, `test/check_inconsistencies.js`)**:
+  - **22 propiedades generativas** (**8,570 comprobaciones**, sumando `P20-LAST-TRICK-AND-RULES` y `P21-DECK-STATS-AUDIO`), **13 teoremas formales**, auditoría estática (`150` IDs únicos) y **17 tests E2E en Chromium real**.
+
+---
+
+## [v2.9.1] - 2026-12-10
+
+### 🛡️ Mantenibilidad, Sincronización Multijugador No-Intrusiva y Verificación Formal Extendida
+
+- **Sincronización Multijugador sin Bloqueos ni Oscurecimiento (`js/firebasemanager.js`, `js/uimanager.js`, `css/style.css`)**:
+  - Eliminación del oscurecimiento, escala de grises y desenfoque de `.sync-locked` sobre `#game-table` y mantenimiento de fondo transparente en alertas y modales dentro de partida.
+  - Garantía de cierre de `#overlay-sync` y `.sync-locked` en `desbloquearSyncLocal` / `startSyncTimeout` (incluso durante `isAnimatingDeal`), en `.catch()` de Firebase, tras el ACK de escritura para cantos humanos y al recibir respuestas/subidas del rival.
+  - Reemplazo de `autoAlert` bloqueante por `UI.autoAlert` ligado a token único (`_modalToken`) y actualización de estado/sync en Host antes de mostrar alertas visuales.
+  - Corrección de pérdida de acciones por desfase de relojes locales (eliminación de `startAt(Date.now())`), etiquetado `roundId` en acciones de ronda, inclusión de `lastSeq` en `estado_maestro`, evaluación activa de caídas silenciosas en `iniciarHeartbeat`, soporte seguro de preempción mutua en revancha y limpieza de sesión local antes de recargar al abandonar.
+- **Mantenibilidad y Correcciones en Motor y UI (`js/gamestatemanager.js`, `js/app.js`, `js/chatmanager.js`)**:
+  - Descompactación limpia y legible de toda la base de código preservando el rendimiento LUT/cero-alloc.
+  - Reinicio incondicional de ronda en `iniciarRonda()` (corrigiendo bloqueo tras fin de ronda sin cartas tiradas), congelación e independencia de `POOL_BY_CFG`, caché completa en `serializarParaInvitado`, neutralidad ante cartas ocultas en Envido/Flor, sinergia 2v2 mejorada para evitar pisar al compañero ganador y guardias contra doble clic durante `botDelay()`.
+  - Cierre de modales con `Escape` resolviendo siempre su Promesa pendiente (`_cleanupPending`), y sanitizador `sanitizeHTML` blindado contra `"onerror=`, `&#106;avascript:` y `<details>`.
+- **Interfaz Unificada y Zoom/Paneo en el Paño (`index.html`, `css/style.css`, `js/app.js`, `js/chatmanager.js`)**:
+  - Consolidación a un único botón de chat (`#btn-chat-toggle`) conservando `#top-chat-status-dot` y `#chat-badge`, eliminando el botón flotante redundante (`#floating-chat-btn`).
+  - Eliminación del mate decorativo flotante (`.mate-container`) en la esquina inferior izquierda de la mesa.
+  - Nuevo controlador `window.TableZoom` sobre `#table-zoom-stage` con zoom continuo `[0.65, 2.4]` mediante rueda del mouse y gestos táctiles *pinch-to-zoom* de dos dedos, paneo sobre el tablero ampliado (`zoom > 1.02`), botón `#btn-reset-zoom` / doble clic para volver al `100%`, ajuste proporcional del arrastre de cartas y regla `:hover` acotada a `@media (hover: hover) and (pointer: fine)` para evitar escalado residual en móviles.
+- **Tests Basados en Propiedades y Demostraciones Formales (`test/properties.test.js`, `test/invariants.test.js`, `test/browser.test.js`)**:
+  - Suite ampliada a **13 teoremas formales** (incluyendo árboles 4P, nomenclatura criolla, cartas ocultas/parciales, wire/involución y reinicio de ronda), **20 propiedades generativas** (7,870 comprobaciones, incluyendo `P19-TABLE-ZOOM-INVARIANT`) cubriendo los **24 contraejemplos**, y **16 tests E2E en Chromium**.
+
+---
+
 ## [v2.9.0] - 2026-12-02
 
 ### ⚡ Rendimiento (>100x), Simplificación (-67% LOC) y Verificación Formal

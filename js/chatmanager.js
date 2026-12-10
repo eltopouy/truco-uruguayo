@@ -41,8 +41,8 @@ window.ChatManager = (function () {
     function init() {
         const $ = (id) => document.getElementById(id);
         els = {
-            toggle: $('btn-chat-toggle'), fab: $('floating-chat-btn'), badge: $('chat-unread-badge'),
-            vBadge: $('voice-active-indicator'), dot: $('chat-status-dot'), topDot: $('top-chat-status-dot'),
+            toggle: $('btn-chat-toggle'), badge: $('chat-badge'),
+            vBadge: $('voice-active-indicator'), topDot: $('top-chat-status-dot'),
             drawer: $('chat-drawer'), close: $('btn-chat-close'), roomBadge: $('chat-room-badge'),
             msgs: $('chat-messages-container'), empty: $('chat-empty-state'), reacts: $('chat-quick-reactions'),
             form: $('chat-input-form'), input: $('chat-text-input'), bubbles: $('floating-speech-bubbles-container'),
@@ -56,10 +56,10 @@ window.ChatManager = (function () {
 
         els.tabChat?.addEventListener('click', () => switchTab('messages'));
         els.tabHist?.addEventListener('click', () => switchTab('history'));
-        [els.toggle, els.fab].forEach(b => b?.addEventListener('click', e => { e.stopPropagation(); toggleDrawer(); }));
+        els.toggle?.addEventListener('click', e => { e.stopPropagation(); toggleDrawer(); });
         els.close?.addEventListener('click', closeDrawer);
         document.addEventListener('click', e => {
-            if (isOpen && !els.drawer.contains(e.target) && !els.toggle?.contains(e.target) && !els.fab?.contains(e.target)) closeDrawer();
+            if (isOpen && !els.drawer.contains(e.target) && !els.toggle?.contains(e.target)) closeDrawer();
         });
         document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen) closeDrawer(); });
         els.form?.addEventListener('submit', e => {
@@ -80,13 +80,12 @@ window.ChatManager = (function () {
         window.addEventListener('beforeunload', () => { if (inVoice) colgarLlamadaVoz(true); });
 
         setVis(els.drawer, false);
-        if (els.fab?.classList.contains('hidden')) els.fab.style.display = 'none';
         updateDot();
     }
 
     function updateDot() {
         const cls = (inVoice || Object.keys(voicePeers).length) ? 'dot-rojo' : (unread > 0 && !isOpen) ? 'dot-amarillo' : 'dot-verde';
-        [els.dot, els.topDot].forEach(d => { if (d) { d.classList.remove('dot-verde', 'dot-amarillo', 'dot-rojo'); d.classList.add(cls); } });
+        if (els.topDot) { els.topDot.classList.remove('dot-verde', 'dot-amarillo', 'dot-rojo'); els.topDot.classList.add(cls); }
     }
 
     function habilitarChat(enabled, code = null) {
@@ -95,7 +94,6 @@ window.ChatManager = (function () {
         const changed = code !== roomCode || Boolean(code) !== isOnline;
         isOnline = Boolean(code); roomCode = code;
         setVis(els.toggle, enabled, 'inline-flex');
-        setVis(els.fab, enabled, '');
         if (!enabled) closeDrawer();
         if (els.roomBadge) els.roomBadge.textContent = code ? `SALA ${code}` : 'MESA LOCAL (VS IA)';
         if (!enabled || changed) limpiarHistorial();
@@ -111,14 +109,14 @@ window.ChatManager = (function () {
     function openDrawer() {
         if (!els.drawer) return;
         isOpen = true; setVis(els.drawer, true, 'flex');
-        [els.toggle, els.fab].forEach(b => b?.classList.add('chat-open'));
+        els.toggle?.classList.add('chat-open');
         resetUnread(); switchTab(activeTab);
         setTimeout(() => { if (activeTab === 'history') { if (els.hist) els.hist.scrollTop = els.hist.scrollHeight; } else { scrollBot(); if (window.innerWidth > 640) els.input?.focus(); } }, 80);
     }
     function closeDrawer() {
         if (!els.drawer) return;
         isOpen = false; setVis(els.drawer, false);
-        [els.toggle, els.fab].forEach(b => b?.classList.remove('chat-open'));
+        els.toggle?.classList.remove('chat-open');
         updateDot();
     }
 
@@ -150,8 +148,8 @@ window.ChatManager = (function () {
 
     function reiniciarHistorialMano(muestra) {
         handHistory = [];
-        if (els.hist) els.hist.innerHTML = '';
-        if (els.histEmpty) els.histEmpty.style.display = 'none';
+        els.hist?.querySelectorAll('.chat-history-item').forEach(e => e.remove());
+        if (els.histEmpty) els.histEmpty.style.display = muestra ? 'none' : 'flex';
         if (els.histCount) els.histCount.innerText = '0';
         if (muestra) registrarEventoMano({ tipo: 'muestra', autor: 'Mesa', titulo: 'Nueva Mano', detalle: `Muestra: ${VAL_NOM[muestra.valor] || muestra.valor} de ${muestra.palo}`, tiempo: Date.now() });
     }
@@ -286,6 +284,7 @@ window.ChatManager = (function () {
         try { localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }); }
         catch (_) { if (els.vLabel) els.vLabel.textContent = 'Permiso denegado'; addNotice('🎙️ Permiso denegado.'); return; }
         inVoice = true; isMuted = isDeaf = false; startVAD(localStream);
+        window.audio?.setVoiceDucking?.(true);
         const nom = getNombre(), seat = mySeat();
         if (fbReady()) { voicePeers[`seat_${seat}`] = { nombre: nom, asiento: seat, muted: false, speaking: false }; fb().registrarParticipanteVoz(nom, false); addNotice('🔊 Conectado al canal de voz.'); checkRTC(); }
         else { voicePeers = { seat_0: { nombre: nom, asiento: 0, muted: false, speaking: false } }; addNotice('🎙️ Micrófono activo (Local).'); }
@@ -301,6 +300,7 @@ window.ChatManager = (function () {
         if (els.audio) els.audio.srcObject = null;
         if (fbReady()) { fb().removerParticipanteVoz(); fb().limpiarSenalesVoz(); } else voicePeers = {};
         if (!silent) addNotice('📴 Desconectado del canal de voz.');
+        window.audio?.setVoiceDucking?.(false);
         updateVoiceUI(); updateDot();
     }
 

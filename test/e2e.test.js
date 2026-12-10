@@ -374,7 +374,7 @@ testE2E('manifest.json es válido y todos sus íconos existen en el disco', () =
     const manifestPath = path.join(__dirname, '..', 'manifest.json');
     assert.strictEqual(fs.existsSync(manifestPath), true);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.strictEqual(manifest.name, 'Truco Uruguayo Premium');
+    assert.strictEqual(manifest.name, 'Truco Uruguayo');
     assert.strictEqual(manifest.start_url, '/');
     assert.strictEqual(Array.isArray(manifest.icons), true);
     assert.strictEqual(manifest.icons.length >= 2, true);
