@@ -1,12 +1,76 @@
-﻿User-agent: *
+﻿# robots.txt — Truco Uruguayo (https://truco-uruguayo.servicioti.com.uy/)
+# Optimizado para buscadores tradicionales (SEO) y motores generativos / IA (GEO)
+
+User-agent: *
 Allow: /
-
-# Sitemap
-Sitemap: https://truco-uruguayo.servicioti.com.uy/sitemap.xml
-
-# No indexar archivos de desarrollo
+Allow: /guia-truco-uruguayo.html
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /reglas.md
 Disallow: /test/
 Disallow: /generate_voices.py
 Disallow: /slice_cards.py
 Disallow: /get_links.py
 Disallow: /test_sprite.html
+
+# Motores de Búsqueda con IA y Respuestas Generativas (GEO / AEO)
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: GoogleOther
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: DuckAssistBot
+Allow: /
+
+User-agent: Meta-ExternalAgent
+Allow: /
+
+User-agent: Meta-ExternalFetcher
+Allow: /
+
+User-agent: Amazonbot
+Allow: /
+
+User-agent: YouBot
+Allow: /
+
+Sitemap: https://truco-uruguayo.servicioti.com.uy/sitemap.xml
+# LLMs-Txt: https://truco-uruguayo.servicioti.com.uy/llms.txt
+# LLMs-Full-Txt: https://truco-uruguayo.servicioti.com.uy/llms-full.txt

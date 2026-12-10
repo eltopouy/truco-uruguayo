@@ -8,18 +8,29 @@
         http://www.google.com/schemas/sitemap-image/1.1/sitemap-image.xsd">
   <url>
     <loc>https://truco-uruguayo.servicioti.com.uy/</loc>
-    <lastmod>2026-10-05</lastmod>
-    <changefreq>daily</changefreq>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image>
       <image:loc>https://truco-uruguayo.servicioti.com.uy/assets/thumb.jpg</image:loc>
-      <image:title>Truco Uruguayo Online - Mesa de Juego</image:title>
-      <image:caption>Juego de cartas Truco Uruguayo online gratis con reglas charrúas auténticas: Muestra, Matas, Piezas y Flor.</image:caption>
+      <image:title>Truco Uruguayo Online Gratis sin Publicidad - Mesa de Juego</image:title>
+      <image:caption>Mesa de juego del Truco Uruguayo online gratis y sin publicidad con Muestra, Matas, Piezas, Alcahuete, Flor y Envido.</image:caption>
     </image:image>
     <image:image>
       <image:loc>https://truco-uruguayo.servicioti.com.uy/assets/icons/icon-512.png</image:loc>
       <image:title>Truco Uruguayo Logo Oficial</image:title>
-      <image:caption>Ícono oficial de la aplicación web Truco Uruguayo Premium.</image:caption>
+      <image:caption>Ícono oficial de la aplicación web Truco Uruguayo por Andrés Franchi Ugartemendía.</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://truco-uruguayo.servicioti.com.uy/guia-truco-uruguayo.html</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://truco-uruguayo.servicioti.com.uy/assets/thumb.jpg</image:loc>
+      <image:title>Guía Oficial, Reglas y Probabilidades del Truco Uruguayo</image:title>
+      <image:caption>Reglamento completo del Truco Uruguayo con Muestra, tablas de Piezas y Alcahuete, señas y estudio de probabilidades exactas.</image:caption>
     </image:image>
   </url>
 </urlset>

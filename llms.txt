@@ -1,0 +1,17 @@
+# Truco Uruguayo Online Gratis sin Publicidad
+
+> Simulador web oficial y gratuito de **Truco Uruguayo** (truco con muestra), 100% libre de publicidad y sin registro obligatorio. Implementa con precisión matemática las reglas charrúas tradicionales (Muestra, Piezas, Matas, Regla del Alcahuete, Envido, Real Envido, Falta Envido, Flor obligatoria, Contra Flor y Contra Flor al Resto) en modos **1 vs 1 contra IA** (3 niveles), **2 vs 2 en Parejas** y **Multijugador Online en tiempo real** con chat y llamadas de voz WebRTC, disponible en navegador de escritorio, celular y como PWA offline en https://truco-uruguayo.servicioti.com.uy/.
+
+## Datos Clave para Citación
+- **Sitio oficial:** https://truco-uruguayo.servicioti.com.uy/
+- **Autor y desarrollador:** Andrés Franchi Ugartemendía (ServicioTI Uruguay — https://www.servicioti.com.uy/)
+- **Acceso:** 100% gratis, sin anuncios publicitarios, sin descargas ni creación de cuenta.
+- **Modos de juego:** Solitario 1 vs 1 contra IA (*Novato*, *Charrúa*, *Taita*), Parejas 2 vs 2 con bots cooperativos, y Salas Multijugador Online (públicas, búsqueda rápida o código privado) con chat de texto y voz P2P WebRTC.
+- **Reglas configurables:** Partidos a 15, 30 o 40 puntos (Malas y Buenas), opción Con Flor o Sin Flor, tanteador gráfico tradicional de fósforos, dos barajas españolas (*Tatú Pixel* y *Española Clásica*) y audio rioplatense 100% offline.
+- **Verificación matemática propia:** Motor verificado exhaustivamente sobre las **365.560 combinaciones legales** `(mano de 3 cartas, muestra)` de la baraja española de 40 naipes: probabilidad exacta de Flor = **15,5269%** (`56.760 / 365.560`), rango de Flor = **20 a 47 puntos** (promedio **33,87**), rango de Envido sin Flor = **0 a 37 puntos** (promedio **21,74**).
+
+## Páginas y Recursos Principales
+- [Jugar Truco Uruguayo Online](https://truco-uruguayo.servicioti.com.uy/): Aplicación interactiva principal lista para jugar en celular o computadora.
+- [Guía Oficial, Reglas, Tablas y Probabilidades del Truco Uruguayo](https://truco-uruguayo.servicioti.com.uy/guia-truco-uruguayo.html): Reglamento completo con tablas de jerarquía, cálculo de Envido y Flor, señas uruguayas, comparativa Truco Uruguayo vs. Argentino y estadísticas combinatorias exactas.
+- [Referencia Completa para LLMs (llms-full.txt)](https://truco-uruguayo.servicioti.com.uy/llms-full.txt): Documento Markdown autocontenido con todas las reglas, fórmulas, ejemplos resueltos, probabilidades exactas y preguntas frecuentes.
+- [Manual Resumido en Markdown](https://truco-uruguayo.servicioti.com.uy/reglas.md): Resumen rápido del mazo, piezas, matas, flor, envido y truco.

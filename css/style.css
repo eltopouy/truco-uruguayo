@@ -161,7 +161,20 @@ body, html { margin: 0; padding: 0; height: 100vh; font-family: 'Outfit', sans-s
 .btn-action { background: linear-gradient(135deg,#e67e22,#d35400); border: none; padding: 12px; border-radius: 8px; color: #fff; font: 800 1.1rem inherit; cursor: pointer; box-shadow: 0 4px 0 #a34100,0 8px 15px rgba(0,0,0,.3); text-transform: uppercase; }
 .btn-truco { background: linear-gradient(135deg,#9b59b6,#8e44ad); box-shadow: 0 4px 0 #5b2c6f,0 8px 15px rgba(0,0,0,.3); }
 @keyframes popIn { from { opacity: 0; transform: translate(-50%,-40%) scale(.9); } to { opacity: 1; transform: translate(-50%,-50%) scale(1); } }
+@keyframes popInFloat { from { opacity: 0; scale: .94; } to { opacity: 1; scale: 1; } }
 .modal-animate-pop { animation: popIn .3s var(--spring) forwards !important; }
+.modal-dialog.modal-floating { transform: none !important; margin: 0; width: min(350px, calc(100vw - 24px)); min-width: 250px !important; box-sizing: border-box; }
+.modal-dialog.modal-floating.modal-animate-pop { animation: popInFloat .2s var(--spring) forwards !important; }
+.modal-drag-handle { display: none; align-items: center; justify-content: center; gap: 6px; padding: 2px 6px 6px; margin: -4px -6px 4px; cursor: grab; touch-action: none; user-select: none; color: rgba(255,255,255,.55); font-size: .68rem; letter-spacing: .4px; }
+.modal-dialog.modal-floating .modal-drag-handle { display: flex; }
+.modal-drag-grip { width: 32px; height: 4px; border-radius: 999px; background: rgba(241,196,15,.5); display: inline-block; }
+.modal-dialog.is-dragging-modal, .modal-dialog.is-dragging-modal .modal-drag-handle { cursor: grabbing !important; user-select: none; }
+#modal-custom.modal-floating #modal-buttons { gap: 6px !important; }
+#modal-custom.modal-floating #modal-buttons .btn-action,
+#modal-custom.modal-floating #modal-buttons .btn-primary { padding: 9px 12px !important; font-size: .88rem !important; margin-top: 0 !important; }
+@media (prefers-reduced-motion: reduce) {
+    .modal-dialog.modal-floating.modal-animate-pop, .modal-animate-pop { animation: none !important; }
+}
 
 .baza-slot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.6); background: rgba(0,0,0,.35); transition: all .3s var(--spring); }
 .baza-p { background: #1abc9c; border-color: #16a085; }

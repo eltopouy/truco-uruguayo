@@ -228,7 +228,7 @@ function loadAppAndNetworkSandbox() {
         'btn-flor', 'btn-envido', 'btn-truco', 'btn-mazo', 'btn-repartir',
         'mini-score-yo', 'mini-score-rival', 'mini-name-yo', 'mini-name-rival', 'mini-marcador',
         'actions-panel', 'pantalla-inicio', 'ayudante-puntos', 'game-feed',
-        'modal-custom', 'overlay-custom', 'modal-title', 'modal-message', 'modal-buttons',
+        'modal-custom', 'overlay-custom', 'modal-title', 'modal-message', 'modal-buttons', 'modal-drag-handle',
         'overlay-sync', 'overlay-reconnecting', 'btn-chat-toggle', 'ping-container', 'ping-text', 'ping-dot',
         'turn-timer-container', 'turn-timer-bar', 'turn-timer-seconds',
         'btn-senas', 'btn-ver-reglamento', 'btn-ver-jerarquia', 'contenedor-menu-hamburguesa',
@@ -1293,6 +1293,36 @@ property('P8-XSS-MODALS', 'escapeHTML/sanitizeHTML defeat all XSS vectors (incl.
                     }
                     return true;
                 }, 300);
+
+            // P22: Safe non-overlapping modal positioning above player hand & viewport drag clamping
+            property('P22-MODAL-NO-CARD-OVERLAP-DRAG', 'UI.computeSafePosition keeps dialogs clear of player cards & clampDragPosition bounds within viewport',
+                (rng) => ({
+                    vw: gen.int(320, 1920)(rng),
+                    vh: gen.int(568, 1200)(rng),
+                    modalW: gen.int(220, 420)(rng),
+                    modalH: gen.int(90, 260)(rng),
+                    handRatio: 0.58 + rng() * 0.2,
+                    rawLeft: gen.int(-5000, 5000)(rng),
+                    rawTop: gen.int(-5000, 5000)(rng)
+                }),
+                ({ vw, vh, modalW, modalH, handRatio, rawLeft, rawTop }) => {
+                    const { sb } = loadAppAndNetworkSandbox();
+                    const UI = sb.window.UI;
+                    const handTop = Math.round(vh * handRatio);
+                    const safeTop = vw <= 768 ? 50 : 60;
+                    const pos = UI.computeSafePosition({ vw, vh, modalW, modalH, handTop, safeTop, margin: 8, gap: 12 });
+                    const effW = Math.min(modalW, vw - 16);
+                    const effH = Math.min(modalH, pos.maxHeight);
+                    if (pos.left < 8 || pos.top < 8) return false;
+                    if (pos.left + effW > vw - 8) return false;
+                    if (pos.top + effH > handTop - 12) return false;
+
+                    const clamped = UI.clampDragPosition({ left: rawLeft, top: rawTop, vw, vh, modalW: effW, modalH: effH, margin: 8 });
+                    if (clamped.left < 8 || clamped.top < 8) return false;
+                    if (effW <= vw - 16 && clamped.left + effW > vw - 8) return false;
+                    if (effH <= vh - 16 && clamped.top + effH > vh - 8) return false;
+                    return true;
+                }, 400);
 
             console.log('\n================================================================');
             console.log(`🏁 PROPERTY RESULTS: ${passed}/${passed + failed} properties passed (${totalChecks.toLocaleString()} generated checks).`);

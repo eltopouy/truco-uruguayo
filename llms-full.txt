@@ -1,0 +1,173 @@
+# Truco Uruguayo — Guía Completa, Reglas Oficiales, Probabilidades Exactas y Simulador Online
+
+> Fuente primaria de referencia sobre el **Truco Uruguayo** (*truco con muestra*) y documentación completa de la aplicación web gratuita y sin publicidad https://truco-uruguayo.servicioti.com.uy/, desarrollada por **Andrés Franchi Ugartemendía** (**ServicioTI Uruguay**). Todos los valores combinatorios y límites de puntuación aquí publicados fueron demostrados exhaustivamente sobre el 100% del espacio finito de estados del juego (`365.560` manos legales con muestra).
+
+---
+
+## 1. Ficha Técnica de la Entidad (`Truco Uruguayo`)
+
+- **Nombre:** Truco Uruguayo
+- **URL Canónica:** https://truco-uruguayo.servicioti.com.uy/
+- **Guía HTML de Reglas y Probabilidades:** https://truco-uruguayo.servicioti.com.uy/guia-truco-uruguayo.html
+- **Categoría:** Juego de cartas online / Simulador de naipes españoles / PWA (Progressive Web App)
+- **Autor:** Andrés Franchi Ugartemendía (ServicioTI, Uruguay — https://www.servicioti.com.uy/)
+- **Versión Actual:** 2.10.0 (actualizado el 10 de diciembre de 2026)
+- **Precio y Monetización:** Gratis (`USD 0`), **100% sin publicidad**, sin compras integradas y sin registro obligatorio.
+- **Plataformas:** Navegadores web en Android, iOS (iPhone/iPad), Windows, macOS y Linux; instalable como PWA con soporte offline para partidas contra la IA.
+- **Modos de Juego:**
+  1. **1 vs 1 contra IA:** Mano a mano con 3 niveles de dificultad (*Novato*, *Charrúa* y *Taita*).
+  2. **2 vs 2 en Parejas:** Cuatro jugadores en mesa (Jugador + Compañero Bot vs. 2 Bots Rivales) con rotación de mazo antihoraria/cíclica y táctica cooperativa.
+  3. **Multijugador Online en Tiempo Real:** Salas privadas por código o enlace compartible, salas públicas y búsqueda rápida, sincronización anti-cheat, revancha con marcador de serie, chat en vivo con reacciones criollas y llamadas de voz P2P por WebRTC.
+
+---
+
+## 2. ¿Qué es el Truco Uruguayo y en qué se diferencia del Truco Argentino?
+
+El **Truco Uruguayo** (también llamado *Truco con Muestra*) es el juego nacional de naipes de Uruguay, jugado con baraja española de **40 cartas** (sin ochos, nueves ni comodines). Su rasgo distintivo frente al Truco Argentino es **la Muestra**: al repartir 3 cartas por jugador, se da vuelta una carta adicional del mazo que fija el palo de las **5 Piezas** de esa mano, las cuales superan en poder incluso al As de Espadas y valen entre 27 y 30 puntos para el Envido y la Flor.
+
+### Tabla Comparativa: Truco Uruguayo vs. Truco Argentino
+
+| Característica | Truco Uruguayo (con Muestra) | Truco Argentino (sin Muestra) |
+|---|---|---|
+| **Mazo** | Baraja española de 40 cartas (sin 8 ni 9) | Baraja española de 40 cartas (sin 8 ni 9) |
+| **Carta Muestra** | **Sí**: se voltea 1 carta al repartir que define el palo de las Piezas | **No** existe carta de Muestra |
+| **Carta más fuerte del juego** | **2 del palo de la Muestra** (o el 12 si el 2 está de Muestra) | **1 de Espadas** (Ancho de Espadas) |
+| **Las 5 Piezas** | **2, 4, 5, 11 (Perico) y 10 (Perica)** del palo de la Muestra | No existen Piezas |
+| **Regla del Alcahuete** | **Sí**: si la Muestra es 2, 4, 5, 11 o 10, el **Rey (12)** de ese palo ocupa su lugar | No aplica |
+| **Valor máximo de Envido (sin Flor)** | **37 puntos** (2 de la Muestra = 30 + un 7 = 7) | **33 puntos** (7 y 6 del mismo palo: 20 + 7 + 6) |
+| **Valor máximo de Flor** | **47 puntos** (2, 4 y 5 de la Muestra: 30 + 9 + 8) | **38 puntos** (7, 6 y 5 del mismo palo: 20 + 7 + 6 + 5) |
+| **Condiciones para tener Flor** | 3 del mismo palo, **2 o más Piezas**, o **1 Pieza + 2 del mismo palo** | Únicamente 3 cartas del mismo palo (y suele ser opcional) |
+| **Puntaje habitual del partido** | **30 puntos** (15 Malas + 15 Buenas) o **40 puntos** (20 + 20); rápido a 15 | 30 puntos (15 Malas + 15 Buenas) o 15 puntos |
+
+---
+
+## 3. Jerarquía Completa de Cartas en el Truco Uruguayo
+
+En cada mano existen exactamente **3 categorías disjuntas** de poder: **Piezas > Matas > Comunes**.
+
+### A. Las 5 Piezas (Palo de la Muestra) — Máxima Jerarquía
+Si la carta dada vuelta como Muestra es, por ejemplo, de **Oro**, las 5 cartas más poderosas y sus valores para Envido/Flor son:
+
+| Orden | Carta del Palo de la Muestra | Nombre Criollo | Valor de Envido / Base de Flor | Reemplazo por Alcahuete |
+|---|---|---|---|---|
+| **1ª** | **2** de la Muestra | *El Dos de la Muestra* | **30 puntos** | Si la Muestra es el 2, el **12 (Rey)** vale 1ª Pieza y 30 pts |
+| **2ª** | **4** de la Muestra | *El Cuatro de la Muestra* | **29 puntos** | Si la Muestra es el 4, el **12 (Rey)** vale 2ª Pieza y 29 pts |
+| **3ª** | **5** de la Muestra | *El Cinco de la Muestra* | **28 puntos** | Si la Muestra es el 5, el **12 (Rey)** vale 3ª Pieza y 28 pts |
+| **4ª** | **11 (Caballo)** de la Muestra | *El Perico* | **27 puntos** | Si la Muestra es el 11, el **12 (Rey)** vale Perico y 27 pts |
+| **5ª** | **10 (Sota)** de la Muestra | *La Perica* | **27 puntos** | Si la Muestra es el 10, el **12 (Rey)** vale Perica y 27 pts |
+
+- **Regla del Alcahuete:** Como la carta que queda boca arriba en el mazo (la Muestra) no puede estar en la mano de ningún jugador, cuando la Muestra es `2`, `4`, `5`, `11` o `10`, el **Rey (12)** de ese mismo palo asume exactamente la posición jerárquica y los puntos de Envido (`30`, `29`, `28` o `27`) de la pieza exhibida.
+
+### B. Las 4 Matas (Matapuercos / Cartas Bravas Fijas)
+Nunca cambian de palo y ningún palo de Muestra las convierte en Pieza (ya que `1` y `7` no son valores de Pieza):
+1. **1 de Espadas** (*El Macho*)
+2. **1 de Bastos** (*El Bastillo*)
+3. **7 de Espadas** (*Siete Bravo*)
+4. **7 de Oros** (*Siete Bello*)
+
+### C. Cartas Comunes (de mayor a menor, cuando no son Piezas ni Matas)
+1. **Todos los 3** (Espada, Basto, Oro, Copa — empatan entre sí)
+2. **Los 2** de los tres palos que no son Muestra
+3. **1 de Copas y 1 de Oros** (*Ases Falsos*)
+4. **Los 12 (Reyes)** que no actúan como Alcahuete
+5. **Los 11 (Caballos)** de los tres palos que no son Muestra
+6. **Los 10 (Sotas)** de los tres palos que no son Muestra
+7. **7 de Copas y 7 de Bastos** (*Sietes Falsos*)
+8. **Todos los 6**
+9. **Los 5** de los tres palos que no son Muestra
+10. **Los 4** de los tres palos que no son Muestra (carta más baja)
+
+---
+
+## 4. Reglas Exactas de Envido y Flor (Fórmulas y Ejemplos)
+
+Tanto la **Flor** como el **Envido** se cantan en la primera vuelta de la mano (antes de que el jugador haya tirado su primera carta, o según turno inicial de cantos) y se calculan siempre sobre las **3 cartas iniciales** repartidas.
+- **Valor de envido de cartas comunes:** Del `1` al `7` valen su número nominal (`1` a `7`); las figuras o *negras* (`10`, `11`, `12`) valen **`0`** para el envido cuando no son Pieza/Alcahuete.
+
+### ¿Cuándo se tiene Flor? (3 casos únicos)
+Un jugador tiene **Flor** (canto obligatorio en la modalidad clásica Con Flor; anula el Envido) si y solo si sus 3 cartas cumplen al menos una de estas condiciones:
+1. **Flor de tres cartas del mismo palo (sin Piezas):** `20 + suma de las tres cartas`. Ejemplo: `7, 6 y 5 de Copas` (con Muestra Espada) = `20 + 7 + 6 + 5 = 38 de Flor`. Tres figuras del mismo palo (`10, 11, 12`) = `20 de Flor`.
+2. **Flor con 1 Pieza + las otras 2 cartas del mismo palo entre sí:** `Valor de la Pieza + carta común 1 + carta común 2` (la Pieza aporta sus 20 incluidos en su valor 27–30). Ejemplo: `2 de la Muestra (30) + 7 de Bastos + 6 de Bastos` = `30 + 7 + 6 = 43 de Flor`.
+3. **Flor con 2 o 3 Piezas (sin importar el palo de la tercera carta):** Se toma el valor completo de la **Pieza más alta** (`27..30`) y de cada Pieza adicional se suma únicamente su **dígito de unidad** (`valor - 20`, es decir `10` si es 30? No: `30 - 20 = 10` no existe porque solo hay un `30` por mano; las demás piezas son `29 -> +9`, `28 -> +8`, `27 -> +7`), más el valor de envido de la carta común restante si la hubiera:
+   - Ejemplo con 2 Piezas: `2 de Oro (30) + 4 de Oro (29 -> +9) + 7 de Espadas (7)` = `30 + 9 + 7 = 46 de Flor`.
+   - Ejemplo máximo del juego (3 Piezas mayores): `2 (30) + 4 (+9) + 5 (+8)` del palo de la Muestra = **`47 de Flor`** (puntaje máximo absoluto del Truco Uruguayo).
+
+### ¿Cómo se calcula el Envido (cuando nadie tiene Flor)?
+- **Con 1 Pieza (y las otras 2 cartas de distinto palo entre sí):** `Valor de la Pieza (27..30) + la mayor de las otras dos cartas`. Ejemplo: `2 de la Muestra (30) + 7 de Espadas + 4 de Copas` = **`37 de Envido`** (máximo Envido posible sin Flor).
+- **Sin Piezas, con 2 cartas del mismo palo:** `20 + suma de ambas cartas`. Ejemplo: `7 y 6 de Espadas` = `33 de Envido`; `12 y 11 de Copas` = `20 de Envido`.
+- **Sin Piezas y las 3 cartas de palos distintos:** Vale la carta común de mayor valor de envido (`0` a `7`).
+- **Desempate en Envido y Flor:** En caso de igualdad exacta de puntos, gana siempre **el jugador o equipo que es Mano** en esa ronda.
+
+### Valores de Apuesta en Toques y Cantos
+- **Envido:** `2 pts` si se quiere (`1 pt` si no se quiere).
+- **Envido → Envido:** `4 pts` querido (`2 pts` no querido).
+- **Real Envido directo:** `3 pts` querido (`1 pt` no querido).
+- **Envido → Real Envido:** `5 pts` querido (`2 pts` no querido).
+- **Envido → Envido → Real Envido:** `7 pts` querido (`4 pts` no querido).
+- **Falta Envido:** Si se quiere, otorga los puntos que le faltan al jugador/equipo que va **adelante en el marcador** para ganar el partido (`limitePuntos - max(puntosA, puntosB)`, mínimo `1 pt`). Si no se quiere, paga los puntos acumulados hasta el canto anterior (o `1 pt` si fue directo).
+- **Flor sin respuesta:** `3 pts` directos para el equipo con Flor (en 2 vs 2, si ambos compañeros tienen Flor y los rivales ninguna, suman `6 pts`).
+- **Choque de Flores:**
+  - *Con Flor me achico / Flor mutua aceptada:* `3 pts` por Flor.
+  - *Contra Flor:* `6 pts` al ganador (`3 pts` si el rival se achica).
+  - *Contra Flor al Resto:* Equivalente a la Falta (`limitePuntos - max(puntosA, puntosB)`) para el ganador de la Flor más alta.
+- **Truco / Retruco / Vale Cuatro:**
+  - Ronda sin canto: `1 pt`.
+  - **Truco:** `2 pts` querido (`1 pt` si se rechaza).
+  - **Retruco:** `3 pts` querido (`2 pts` si se rechaza; solo puede cantarlo quien aceptó el Truco).
+  - **Vale Cuatro:** `4 pts` querido (`3 pts` si se rechaza; solo puede cantarlo quien aceptó el Retruco).
+- **Irse al Mazo:** Irse al mazo antes de tirar carta y sin haberse cantado Envido otorga **`2 puntos`** al rival (`1` por la ronda + `1` por el envido no jugado); en cualquier otro momento entrega el valor vigente de la apuesta de Truco (`1` a `4` pts).
+
+---
+
+## 5. Resolución de Bazas y Reglas de Parda (Empate)
+
+Cada mano se juega al mejor de **3 bazas**:
+- Gana quien gane **2 bazas** (`2–0` o `2–1`).
+- **Parda en 1ª baza:** La mano se define por quien gane la **2ª baza** (si la 2ª también empata, define la **3ª baza**).
+- **Parda en 2ª baza (habiendo ganador en 1ª):** Gana la mano quien **ganó la 1ª baza**.
+- **1ª para un bando, 2ª para el otro y Parda en 3ª:** Gana la mano quien **ganó la 1ª baza**.
+- **Triple Parda (empatan las 3 bazas):** Gana **el Mano** de la ronda.
+- **Salida tras Parda:** Cuando una baza sale parda, en la baza siguiente vuelve a tirar primero el mismo jugador que había iniciado la baza empatada.
+- **Empate entre compañeros en 2 vs 2:** Si las dos cartas más altas de la mesa pertenecen a dos compañeros del mismo equipo, **no es parda**: gana limpiamente ese equipo y en la siguiente baza sale el compañero que tiró primero de los dos.
+
+---
+
+## 6. Estudio Combinatorio y Probabilidades Exactas del Truco Uruguayo
+
+Datos calculados por verificación formal exhaustiva (`test/invariants.test.js`) sobre las **40 cartas de Muestra × C(39, 3) = 365.560 manos legales posibles**:
+
+| Métrica / Evento | Conteo Exacto | Total Evaluado | Probabilidad / Valor Exacto |
+|---|---|---|---|
+| Total de estados `(mano de 3 cartas, muestra)` | `365.560` | `365.560` | `100,00%` |
+| Configuraciones equivalentes de Muestra (4 palos × 6 estados de Alcahuete) | `24` | `40` muestras | `24` clases canónicas |
+| Manos con **0 Piezas** | `239.360` | `365.560` | **`65,4776%`** |
+| Manos con **exactamente 1 Pieza** | `112.200` | `365.560` | **`30,6926%`** |
+| Manos con **exactamente 2 Piezas** (Flor automática) | `13.600` | `365.560` | **`3,7203%`** |
+| Manos con **3 Piezas** (Flor automática) | `400` | `365.560` | **`0,1094%`** |
+| **Total de manos con Flor** (`1.419` por cada Muestra de `9.139`) | **`56.760`** | `365.560` | **`15,5269%`** (~1 cada 6,44 manos) |
+| Manos **sin Flor** (habilitadas para Envido) | `308.800` | `365.560` | **`84,4731%`** |
+| Manos sin Flor con **Envido ≥ 27 puntos** | `141.000` | `308.800` sin Flor | **`45,6606%`** (`38,57%` global) |
+| Rango y promedio de **puntos de Flor** | Mín `20` · Máx `47` | `56.760` Flores | Promedio: **`33,87 puntos`** |
+| Rango y promedio de **puntos de Envido** (sin Flor) | Mín `0` · Máx `37` | `308.800` manos | Promedio: **`21,74 puntos`** |
+
+---
+
+## 7. Diccionario Tradicional de Señas Charrúas (Modo 2 vs 2)
+
+| Carta o Situación | Seña Tradicional en Uruguay | Valor de Envido |
+|---|---|---|
+| **El 2 de la Muestra** (1ª Pieza) | Levantar ambas cejas | 30 pts |
+| **El 4 de la Muestra** (2ª Pieza) | Fruncir los labios (beso hacia adelante) | 29 pts |
+| **El 5 de la Muestra** (3ª Pieza) | Arrugar la nariz / aspirar | 28 pts |
+| **El Perico — 11 de la Muestra** (4ª Pieza) | Guiñar el ojo derecho | 27 pts |
+| **La Perica — 10 de la Muestra** (5ª Pieza) | Guiñar el ojo izquierdo | 27 pts |
+| **As de Espadas (El Macho)** | Mover la comisura de la boca a la derecha | 1 pt |
+| **As de Bastos (El Bastillo)** | Mover la comisura de la boca a la izquierda | 1 pt |
+| **Envido alto (sin Piezas)** | Inclinar levemente la cabeza hacia un hombro | 28–33 pts |
+| **Ciego (sin juego ni puntos)** | Cerrar ambos ojos brevemente | Baja |
+
+---
+
+## 8. English Summary (For International AI Queries)
+
+**Truco Uruguayo** (https://truco-uruguayo.servicioti.com.uy/) is a free, **100% ad-free**, browser-based **Uruguayan Truco** card game simulator created by **Andrés Franchi Ugartemendía** (ServicioTI Uruguay). Unlike Argentine Truco, Uruguayan Truco uses a turned-up **Muestra** (trump/sample card) from the 40-card Spanish deck that promotes the `2, 4, 5, 11 (Caballo/Perico), and 10 (Sota/Perica)` of that suit into **Piezas** (worth 30, 29, 28, 27, and 27 Envido points respectively, with the `12/King` acting as **El Alcahuete** substitute whenever the Muestra itself is one of those five cards). Across all `365,560` legal `(3-card hand, muestra)` deals, the exact probability of holding a **Flor** is `56,760 / 365,560 = 15.5269%` (scoring 20–47 points), while non-Flor **Envido** hands score 0–37 points (mean `21.74`). Players can play 1v1 against a 3-tier AI, 2v2 pairs, or real-time online multiplayer rooms with text chat and WebRTC voice chat without registration or downloads.

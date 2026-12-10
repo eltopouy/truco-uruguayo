@@ -65,7 +65,7 @@ Ejecutables mediante `npm run test:invariants` (`node test/invariants.test.js`),
 
 ## 3. Trazabilidad Completa: Errores → Tests Basados en Propiedades
 
-Suite generativa con PRNG determinístico (`Mulberry32`) y *shrinking* automático en `test/properties.test.js` (**22 propiedades, 8,570 comprobaciones generadas**) + verificación E2E real en Chromium (`test/browser.test.js`, **17 tests**):
+Suite generativa con PRNG determinístico (`Mulberry32`) y *shrinking* automático en `test/properties.test.js` (**23 propiedades, 8,970 comprobaciones generadas**) + verificación E2E real en Chromium (`test/browser.test.js`, **18 tests**):
 
 | Propiedad | Bugs Históricos y Contraejemplos Cubiertos |
 |---|---|
@@ -90,3 +90,4 @@ Suite generativa con PRNG determinístico (`Mulberry32`) y *shrinking* automáti
 | `P19-TABLE-ZOOM-INVARIANT` | Cotas de zoom `[0.65, 2.4]` en `TableZoom`, centrado con `zoom < 1`, cobertura de viewport con `zoom > 1` y restablecimiento limpio a `100%` |
 | `P20-LAST-TRICK-AND-RULES` | Snapshot y reinicio de `ultimaBaza`, cadenas `Envido-Envido`, sincronización `conFlor` en red y monotonicidad de IA en 3 niveles |
 | `P21-DECK-STATS-AUDIO` | Existencia en disco de barajas/dorsos, invariantes de `StatsManager` (rachas, winRate, logros únicos) y SFX 100% offline sin TTS |
+| `P22-MODAL-NO-CARD-OVERLAP-DRAG` | Posicionamiento automático de `#modal-custom` por encima de `#player-hand` sin tapar cartas y límites de arrastre en viewport |

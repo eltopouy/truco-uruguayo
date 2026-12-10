@@ -36,24 +36,28 @@ Implementación web completa del **Truco Uruguayo** con reglas charrúas autént
   - **Lectura de mesa:** Tanteador gráfico tradicional de **fósforos SVG (5 en 5 · Malas / Buenas)** con opción para fijar el mini-marcador, placas por asiento (`#seat-badge-0..3`) con turno activo e insignia `✋ MANO`, píldora de apuesta activa (`#bet-pill`), resaltado del ganador de cada baza, visor de **Última Baza** al tocar `#mini-bazas`, e inspección rápida de carta (clic derecho / pulsación larga).
   - **Personalización y Audio 100% offline:** Selector de baraja (*Tatú Pixel* vs *Española Clásica*), dorso (*Tatú*, *Azul*, *Rojo*) y 4 temas de paño (*Verde*, *Azul*, *Borgoña*, *Madera*) reutilizando `assets/cards/`; efectos Web Audio locales (sin URLs externas), volumen ajustable, música ambiente opcional (`assets/cards_tatu/The_Velvet_Shuffle.mp3`) con atenuación durante llamadas WebRTC, y conexión completa de `contra_flor`, `contra_flor_al_resto`, `con_flor_me_achico` y `son_buenas`.
   - **Reglas, IA y Progresión:** Partidos a **15 / 30 / 40 pts**, toggle **Con Flor / Sin Flor** (sincronizado en red), cadenas completas **Envido → Envido** y **Contra Flor**, 3 niveles de IA (*Novato / Charrúa / Taita*) con iniciativa de *Retruco / Vale 4*, módulo `StatsManager` con métricas persistentes + **8 logros criollos** con notificación toast, compartir sala (`navigator.share`) + serie en revancha, y atajos `+` / `-` / `0` de zoom.
+- **GEO (Generative Engine Optimization) y SEO Técnico Exhaustivo (`llms.txt`, `llms-full.txt`, `guia-truco-uruguayo.html`, `robots.txt`, `sitemap.xml`, `index.html`, `test/check_geo.js`):**
+  - Gobernanza explícita de crawlers de búsqueda IA en `robots.txt` (`OAI-SearchBot`, `ChatGPT-User`, `GPTBot`, `Google-Extended`, `PerplexityBot`, `ClaudeBot`, `Applebot-Extended`, `Bingbot`, `Meta-ExternalAgent`, etc.), índice `llms.txt` y base de conocimiento `llms-full.txt` conforme a `llmstxt.org`.
+  - Página estática semántica `/guia-truco-uruguayo.html` con arquitectura *answer-first*, 4 tablas comparativas/probabilísticas accesibles (incluyendo la distribución combinatoria exacta sobre `365.560` manos), y grafo Schema.org JSON-LD unificado (`VideoGame`+`WebApplication`, `Organization`, `Person`, `Article`, `Dataset`, `HowTo`, `BreadcrumbList`, `FAQPage`) con dimensiones reales verificadas de `assets/thumb.jpg` (`1024×480`).
 - **Verificación formal y property-based testing:**
   - `test/invariants.test.js`: Demostración exhaustiva de **13 teoremas formales** sobre las 1,600 parejas `(muestra, carta)`, las 365,560 manos legales (Flor = `56,760`), los 54 árboles 2P + 108 árboles 4P de bazas, nomenclatura criolla, cartas ocultas/parciales, serialización/involución y reinicio de ronda.
-  - `test/properties.test.js`: **22 propiedades generativas** con *shrinking* automático (**8,570 comprobaciones**) cubriendo cada error histórico, los **24 contraejemplos** (`CE-1`..`CE-24`), zoom, última baza, cadenas `Envido-Envido`, modo `Sin Flor`, dificultad IA, barajas, estadísticas y audio offline.
+  - `test/properties.test.js`: **23 propiedades generativas** con *shrinking* automático (**8,970 comprobaciones**) cubriendo cada error histórico, los **24 contraejemplos** (`CE-1`..`CE-24`), zoom, última baza, cadenas `Envido-Envido`, modo `Sin Flor`, dificultad IA, barajas, estadísticas, audio offline y cuadros de diálogo flotantes/arrastrables sin tapar cartas.
   - `test/bench.js`: Suite de benchmarks reproducibles (`npm run bench` y `node test/bench.js --browser`).
 
 ## 🧪 Comandos de Verificación
 ```bash
-npm test                      # Unitarios (56) + E2E (28) + Properties (22) + Invariantes (13) + Auditoría estática
-npm run test:browser          # E2E en Chromium real vía Playwright (17 tests móvil/escritorio)
+npm test                      # Unitarios (56) + E2E (28) + Properties (23) + Invariantes (13) + Auditoría estática + GEO (7)
+npm run test:geo              # Auditoría exhaustiva GEO (robots.txt, llms.txt, JSON-LD, tablas y dimensiones de imagen)
+npm run test:browser          # E2E en Chromium real vía Playwright (19 tests móvil/escritorio)
 npm run test:all              # Toda la suite completa
 npm run bench                 # Benchmarks del motor y serializador wire JSON
 node test/bench.js --browser  # Incluye benchmark real de renderJuego en Chromium
 ```
 
 ## 📁 Archivos Clave
-- Código fuente: `index.html`, `css/style.css`, `sw.js`, `js/gamestatemanager.js`, `js/app.js`, `js/firebasemanager.js`, `js/chatmanager.js`, `js/uimanager.js`, `js/soundmanager.js`, `js/statsmanager.js`
-- Tests y benchmarks: `test/truco.test.js`, `test/e2e.test.js`, `test/properties.test.js`, `test/invariants.test.js`, `test/check_inconsistencies.js`, `test/browser.test.js`, `test/bench.js`
-- Documentación y configuración: `SPEC.md`, `INVARIANTS.md`, `reglas.md`, `CHANGELOG.md`, `database.rules.json`, `manifest.json`, `package.json`
+- Código fuente: `index.html`, `guia-truco-uruguayo.html`, `css/style.css`, `sw.js`, `js/gamestatemanager.js`, `js/app.js`, `js/firebasemanager.js`, `js/chatmanager.js`, `js/uimanager.js`, `js/soundmanager.js`, `js/statsmanager.js`
+- Tests y benchmarks: `test/truco.test.js`, `test/e2e.test.js`, `test/properties.test.js`, `test/invariants.test.js`, `test/check_inconsistencies.js`, `test/check_geo.js`, `test/browser.test.js`, `test/bench.js`
+- Documentación, GEO y configuración: `SPEC.md`, `INVARIANTS.md`, `reglas.md`, `llms.txt`, `llms-full.txt`, `robots.txt`, `sitemap.xml`, `CHANGELOG.md`, `database.rules.json`, `manifest.json`, `package.json`
 
 ---
 

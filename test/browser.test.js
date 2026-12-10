@@ -1075,6 +1075,152 @@ const assert = require('assert');
             await page.close();
         });
 
+        // TEST 18: Cuadros de diálogo en partida nunca tapan las cartas del jugador y son arrastrables en desktop/móvil
+        await runTest('Cuadros de decisión (Envido, Subida, Truco, Flor) no tapan las cartas y se pueden mover', async () => {
+            const viewports = [
+                { name: 'Desktop', width: 1280, height: 720, isMobile: false, hasTouch: false },
+                { name: 'iPhone SE', width: 375, height: 667, isMobile: true, hasTouch: true },
+                { name: 'Pixel 7', width: 412, height: 915, isMobile: true, hasTouch: true }
+            ];
+
+            const checkNoCardOverlap = async (page, label) => {
+                await page.waitForTimeout(150);
+                const m = await page.evaluate(() => {
+                    const mod = document.getElementById('modal-custom');
+                    const cards = Array.from(document.querySelectorAll('.player-hand .card'));
+                    const mr = mod.getBoundingClientRect();
+                    const minCardTop = Math.min(...cards.map(c => c.getBoundingClientRect().top));
+                    return { top: mr.top, bottom: mr.bottom, left: mr.left, right: mr.right, height: mr.height, minCardTop };
+                });
+                assert(m.height >= 40, `${label}: modal debe estar visible (height=${m.height}px)`);
+                assert(m.top >= 6, `${label}: modal debe quedar dentro arriba (${m.top}px)`);
+                assert(m.bottom <= m.minCardTop - 4, `${label}: modal (bottom=${m.bottom.toFixed(1)}) tapa cartas (minCardTop=${m.minCardTop.toFixed(1)})`);
+                return m;
+            };
+
+            for (const vp of viewports) {
+                const page = await browser.newPage({
+                    viewport: { width: vp.width, height: vp.height },
+                    isMobile: vp.isMobile,
+                    hasTouch: vp.hasTouch
+                });
+                await page.route('**/*.firebaseio.com/**', route => route.abort());
+                await page.goto(filePath);
+                await page.click('text=1 vs 1');
+                await page.waitForTimeout(1600);
+                await dismissModals(page);
+
+                // Forzar mano común de 3 cartas sin Flor para habilitar #btn-envido
+                await page.evaluate(() => {
+                    window.game.envidoCantado = false;
+                    window.game.fase = 'cantos';
+                    window.game.turnoSeat = 0;
+                    window.game.players[0].hand = [
+                        { valor: 7, palo: 'Espada', esPieza: false, poder: 10 },
+                        { valor: 6, palo: 'Espada', esPieza: false, poder: 9 },
+                        { valor: 4, palo: 'Basto', esPieza: false, poder: 7 }
+                    ];
+                    window.game.players[0].initialHand = [...window.game.players[0].hand];
+                    window.game.manoJugador = window.game.players[0].hand;
+                    window.renderJuego();
+                });
+
+                // 1. Toques de Envido (#btn-envido) no tapa las cartas
+                await page.click('#btn-envido');
+                await checkNoCardOverlap(page, `${vp.name} Toques Envido`);
+                await page.keyboard.press('Escape');
+
+                // 2. Respuesta a Envido con 5 opciones no tapa las cartas incluso al expandir Ver Info
+                await page.evaluate(() => {
+                    window.UI.options('🤖 IA: ¡Envido!<br>Tus puntos: 33', [
+                        { label: '¡Quiero! (2 pts)', value: 'quiero', success: true, primary: true },
+                        { label: 'No quiero (+1 pt IA)', value: 'no_quiero', neutral: true },
+                        { label: '¡Envido! (4 pts)', value: 'envido' },
+                        { label: '¡Real Envido! (5 pts)', value: 'real_envido' },
+                        { label: '¡Falta Envido! (15 pts)', value: 'falta_envido', danger: true }
+                    ], 'Envido');
+                });
+                await checkNoCardOverlap(page, `${vp.name} Respuesta Envido (5 opciones)`);
+                if (await page.isVisible('#btn-info-extra')) {
+                    await page.click('#btn-info-extra');
+                    await checkNoCardOverlap(page, `${vp.name} Respuesta Envido + Ver Info`);
+                }
+
+                // 3. Arrastrar el cuadro desde #modal-drag-handle lo reposiciona dentro del viewport
+                const handleBox = await page.locator('#modal-drag-handle').boundingBox();
+                assert(handleBox, `Debe existir barra de arrastre visible en ${vp.name}`);
+                const beforePos = await page.evaluate(() => {
+                    const r = document.getElementById('modal-custom').getBoundingClientRect();
+                    return { left: r.left, top: r.top };
+                });
+
+                if (!vp.hasTouch) {
+                    const hx = handleBox.x + handleBox.width / 2;
+                    const hy = handleBox.y + handleBox.height / 2;
+                    await page.mouse.move(hx, hy);
+                    await page.mouse.down();
+                    await page.mouse.move(hx + 65, hy - 18, { steps: 6 });
+                    await page.mouse.up();
+                } else {
+                    await page.evaluate(({ hx, hy }) => {
+                        const h = document.getElementById('modal-drag-handle');
+                        const mod = document.getElementById('modal-custom');
+                        h.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: hx, clientY: hy, bubbles: true }));
+                        mod.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: hx + 15, clientY: hy + 70, bubbles: true }));
+                        mod.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: hx + 15, clientY: hy + 70, bubbles: true }));
+                    }, { hx: handleBox.x + handleBox.width / 2, hy: handleBox.y + handleBox.height / 2 });
+                }
+
+                const afterPos = await page.evaluate(() => {
+                    const r = document.getElementById('modal-custom').getBoundingClientRect();
+                    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+                });
+                assert(Math.hypot(afterPos.left - beforePos.left, afterPos.top - beforePos.top) >= 20,
+                    `${vp.name}: arrastrar #modal-drag-handle debe mover el diálogo (${beforePos.left},${beforePos.top} -> ${afterPos.left},${afterPos.top})`);
+                assert(afterPos.left >= 6 && afterPos.right <= vp.width - 6, `${vp.name}: modal arrastrado debe permanecer dentro del ancho`);
+                await page.keyboard.press('Escape');
+
+                // 4. Confirmación de Truco tampoco tapa las cartas
+                await page.evaluate(() => { window.UI.confirm('🤖 IA: ¡TRUCO!<br>¿Aceptás?', 'Truco'); });
+                await checkNoCardOverlap(page, `${vp.name} Confirmación Truco`);
+                await page.keyboard.press('Escape');
+
+                await page.close();
+            }
+        });
+
+        // TEST 19: Página Guía GEO (guia-truco-uruguayo.html) carga sin errores, tablas responsivas sin overflow horizontal y JSON-LD válido
+        await runTest('Guía GEO (guia-truco-uruguayo.html): enlace desde inicio, tablas responsivas y JSON-LD válido', async () => {
+            const guidePath = 'file://' + path.resolve(__dirname, '../guia-truco-uruguayo.html').replace(/\\/g, '/');
+            for (const vp of [{ width: 1280, height: 800 }, { width: 375, height: 667 }]) {
+                const page = await browser.newPage({ viewport: vp });
+                const errors = [];
+                page.on('pageerror', e => errors.push(e.message));
+                await page.goto(guidePath);
+                await page.waitForSelector('h1');
+
+                const metrics = await page.evaluate(() => ({
+                    h1: document.querySelector('h1')?.innerText || '',
+                    tables: document.querySelectorAll('table').length,
+                    faqs: document.querySelectorAll('details.faq-item').length,
+                    noHorizontalOverflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
+                    jsonLdValid: (() => {
+                        const s = document.querySelector('script[type="application/ld+json"]');
+                        if (!s) return false;
+                        const parsed = JSON.parse(s.textContent);
+                        return Array.isArray(parsed['@graph']) && parsed['@graph'].length >= 6;
+                    })()
+                }));
+                assert.strictEqual(errors.length, 0, `Cero errores JS en guia-truco-uruguayo.html (${vp.width}px)`);
+                assert(metrics.h1.includes('Truco Uruguayo'), 'H1 debe mencionar Truco Uruguayo');
+                assert(metrics.tables >= 4, 'Debe renderizar las 4 tablas estructuradas');
+                assert(metrics.faqs >= 5, 'Debe incluir sección interactiva de preguntas frecuentes');
+                assert.strictEqual(metrics.noHorizontalOverflow, true, `La página guía no debe desbordar horizontalmente en ${vp.width}px`);
+                assert.strictEqual(metrics.jsonLdValid, true, 'JSON-LD @graph debe parsear válidamente en el navegador');
+                await page.close();
+            }
+        });
+
     } finally {
         if (browser) await browser.close();
     }

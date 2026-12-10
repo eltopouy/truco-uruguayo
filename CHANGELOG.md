@@ -12,6 +12,7 @@ Todas las mejoras notables y correcciones aplicadas al proyecto se documentan en
   - Nuevo **Tanteador Gráfico de Fósforos SVG** agrupados de 5 en 5 en *Malas* y *Buenas* (`renderFosforosSVG`), accesible desde `#mini-marcador` y el menú, con opción de dejar el mini-marcador fijado en pantalla (`#marcador-pin-toggle`).
   - Placas por asiento (`#seat-badge-0..3`) para modos 1v1 y 2v2 indicando turno activo e insignia `✋ MANO`, junto con la píldora de apuesta actual (`#bet-pill`).
   - Animación de lanzamiento al paño (`.card-played-enter`), resaltado dorado/ámbar sobre el ganador o parda en cada baza, **visor de Última Baza** (`#last-trick-popover` al tocar `#mini-bazas`, respaldado por `game.ultimaBaza`), e **inspección rápida de carta** mediante clic derecho o pulsación larga (`#card-inspect-tip`).
+  - **Cuadros de decisión sin tapar cartas y arrastrables (`js/uimanager.js`, `index.html`, `css/style.css`):** todos los diálogos de Envido, Subida, Truco, Flor, Mazo y alertas en partida se posicionan automáticamente por encima de `#player-hand` (`UI.computeSafePosition`) y pueden moverse libremente con mouse o dedo mediante `#modal-drag-handle` (`UI.clampDragPosition`).
 - **Personalización con Assets Locales y Audio 100% Offline (`js/soundmanager.js`, `assets/cards/`, `sw.js`)**:
   - Selectores persistentes en `#modal-config` para **Baraja** (*Tatú Pixel* vs *Española Clásica*), **Dorso** (*Tatú*, *Azul*, *Rojo*) y **4 temas de paño** (*Verde*, *Azul*, *Borgoña*, *Madera*).
   - Efectos de cartas y notificaciones (`card-play`, `card-deal`, `win-baza`, `loss`, `chat-message`, `achievement`) sintetizados localmente vía Web Audio API sin URLs externas, control de volumen general y **Música ambiente opcional** (`The_Velvet_Shuffle.mp3`) con atenuación automática en llamadas de voz WebRTC.
@@ -20,8 +21,12 @@ Todas las mejoras notables y correcciones aplicadas al proyecto se documentan en
   - Límites de **15 / 30 / 40 pts**, toggle **Con Flor / Sin Flor** (sincronizado en salas online), cadena **Envido → Envido (4 pts)**, **Contra Flor (6 pts)**, 3 niveles de dificultad para bots (*Novato / Charrúa / Taita*) y cantos de *Retruco / Vale 4* por iniciativa de la IA.
   - Nuevo módulo [js/statsmanager.js](file:///C:/Users/Andrés/.gemini/antigravity/scratch/truco_uruguayo/js/statsmanager.js) con métricas acumuladas por modo y **8 logros criollos** con notificación toast (`#achievement-toast`) y modal `#modal-stats`.
   - Botón `📲 Compartir` en lobby online (`navigator.share` con fallback), contador de serie en revancha, guía de atajos (`#modal-atajos`) y atajos de zoom `+` / `-` / `0`.
-- **Verificación Extendida (`test/properties.test.js`, `test/browser.test.js`, `test/check_inconsistencies.js`)**:
-  - **22 propiedades generativas** (**8,570 comprobaciones**, sumando `P20-LAST-TRICK-AND-RULES` y `P21-DECK-STATS-AUDIO`), **13 teoremas formales**, auditoría estática (`150` IDs únicos) y **17 tests E2E en Chromium real**.
+- **GEO (Generative Engine Optimization) y SEO Técnico Exhaustivo (`llms.txt`, `llms-full.txt`, `guia-truco-uruguayo.html`, `robots.txt`, `sitemap.xml`, `index.html`, `test/check_geo.js`)**:
+  - Creación de `llms.txt` y `llms-full.txt` conforme a `llmstxt.org`, y autorización explícita en `robots.txt` (RFC 9309) para motores de búsqueda con IA (`OAI-SearchBot`, `ChatGPT-User`, `GPTBot`, `Google-Extended`, `PerplexityBot`, `ClaudeBot`, `Applebot-Extended`, `Bingbot`, `Meta-ExternalAgent`).
+  - Nueva guía semántica estática `/guia-truco-uruguayo.html` con arquitectura *answer-first*, tablas comparativas (Truco Uruguayo vs. Argentino, Jerarquía/Alcahuete, Señas 2v2) y tabla de probabilidades combinatorias exactas demostradas sobre `365.560` manos.
+  - Unificación del grafo Schema.org JSON-LD (`VideoGame`+`WebApplication`, `Organization`, `Person`, `Article`, `Dataset`, `HowTo`, `BreadcrumbList`, `FAQPage`), corrección de dimensiones físicas exactas de `assets/thumb.jpg` (`1024×480` en OpenGraph y `ImageObject`), actualización de `sitemap.xml` y nuevo auditor automatizado `test/check_geo.js`.
+- **Verificación Extendida (`test/properties.test.js`, `test/browser.test.js`, `test/check_inconsistencies.js`, `test/check_geo.js`)**:
+  - **23 propiedades generativas** (**8,970 comprobaciones**, sumando `P20`, `P21` y `P22-MODAL-NO-CARD-OVERLAP-DRAG`), **13 teoremas formales**, auditoría estática (`151` IDs únicos), **7 controles automatizados GEO/SEO** y **19 tests E2E en Chromium real**.
 
 ---
 
