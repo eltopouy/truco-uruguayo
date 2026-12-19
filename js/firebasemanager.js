@@ -11,9 +11,26 @@ const firebaseConfig = {
 };
 
 let db = null;
+let auth = null;
+let _authPromise = null;
 let miRol = null;
 let codigoSalaActual = null;
 let serverTimeOffset = 0;
+
+function ensureAuth() {
+    if (!auth) return Promise.resolve(null);
+    if (auth.currentUser) return Promise.resolve(auth.currentUser.uid);
+    if (!_authPromise) {
+        _authPromise = auth.signInAnonymously()
+            .then(cred => cred?.user?.uid || auth.currentUser?.uid || null)
+            .catch(err => {
+                console.warn('Firebase Auth:', err?.message || err);
+                _authPromise = null;
+                return null;
+            });
+    }
+    return _authPromise;
+}
 
 window.myActionSeq = 0;
 window.expectedRivalSeq = 0;
@@ -28,6 +45,7 @@ if (typeof firebase !== 'undefined' && firebase.initializeApp) {
     try {
         firebase.initializeApp(firebaseConfig);
         db = typeof firebase.database === 'function' ? firebase.database() : null;
+        auth = typeof firebase.auth === 'function' ? firebase.auth() : null;
         db?.ref('.info/serverTimeOffset').on('value', s => {
             serverTimeOffset = s.val() || 0;
             window.serverTimeOffset = serverTimeOffset;
@@ -92,53 +110,77 @@ function enlazarCanalSala(ref, role, code, isFreshRoom) {
 }
 
 if (db) {
-    try {
-        db.ref('salas').orderByChild('estado').equalTo('esperando').on('value', (snap) => {
-            const box = $id('lista-salas-publicas');
-            if (!box) return;
-            box.innerHTML = '';
-            let count = 0;
-            const esc = window.escapeHTML || String;
-            snap.exists() && snap.forEach(c => {
-                const data = c.val();
-                if (data && data.publica && (!data.juego || data.juego === 'truco')) {
-                    count++;
-                    const item = document.createElement('div');
-                    item.className = 'glass public-room-item';
-                    item.onclick = () => unirseSalaFirebase(c.key, true);
-                    item.innerHTML = `<div style="text-align:left"><span style="color:var(--gold);font-weight:bold">${esc(c.key)}</span><br><span style="font-size:.7rem;color:#aaa">Host: ${esc(data.creadorName || 'Jugador')}</span></div><button class="btn-action" style="padding:5px 10px;font-size:.7rem">UNIRSE</button>`;
-                    box.appendChild(item);
-                }
+    ensureAuth().then((uid) => {
+        if (auth && !uid) return;
+        try {
+            db.ref('salas_publicas').orderByChild('estado').equalTo('esperando').on('value', (snap) => {
+                const box = $id('lista-salas-publicas');
+                if (!box) return;
+                box.innerHTML = '';
+                let count = 0;
+                const esc = window.escapeHTML || String;
+                snap.exists() && snap.forEach(c => {
+                    const data = c.val();
+                    if (data && (!data.juego || data.juego === 'truco')) {
+                        count++;
+                        const item = document.createElement('div');
+                        item.className = 'glass public-room-item';
+                        item.onclick = () => unirseSalaFirebase(c.key, true);
+                        item.innerHTML = `<div style="text-align:left"><span style="color:var(--gold);font-weight:bold">${esc(c.key)}</span><br><span style="font-size:.7rem;color:#aaa">Host: ${esc(data.creadorName || 'Jugador')}</span></div><button class="btn-action" style="padding:5px 10px;font-size:.7rem">UNIRSE</button>`;
+                        box.appendChild(item);
+                    }
+                });
+                if (!count) box.innerHTML = '<p style="font-size:.8rem;color:#888;font-style:italic">No hay salas públicas activas...</p>';
             });
-            if (!count) box.innerHTML = '<p style="font-size:.8rem;color:#888;font-style:italic">No hay salas públicas activas...</p>';
-        });
-    } catch (_) {}
+        } catch (_) {}
+    });
 }
 
 window.crearSalaFirebase = async function (isPublica = false) {
     ocultarMenusOnline();
     if (!db) return errorConexion('❌ Sin conexión con Firebase.', 'Error');
+    const uid = await ensureAuth();
+    if (auth && !uid) return errorConexion('❌ No se pudo autenticar con Firebase.', 'Error de Auth');
     window.modoJuego = 'multiplayer';
     codigoSalaActual = window.codigoSalaActual = Math.random().toString(36).substring(2, 8).toUpperCase();
     miRol = window.miRol = 'creador';
     mostrarLobbyEspera(codigoSalaActual, isPublica);
 
     const ref = _roomRef();
+    const pubRef = isPublica ? db.ref(`salas_publicas/${codigoSalaActual}`) : null;
     ref.onDisconnect().remove();
-    ref.set({
+    pubRef?.onDisconnect().remove();
+    const roomPayload = {
         juego: 'truco',
         estado: 'esperando',
         publica: isPublica,
         timestamp: Date.now(),
         creadorName: game.config.nombreJugador || 'Jugador',
         config: { limitePuntos: game.config.limitePuntos || 30, conFlor: game.config.conFlor !== false }
-    }).then(() => {
+    };
+    if (uid) {
+        roomPayload.ownerUid = uid;
+        roomPayload.miembros = { [uid]: true };
+    }
+    ref.set(roomPayload).then(() => {
+        if (pubRef) {
+            pubRef.set({
+                codigo: codigoSalaActual,
+                juego: 'truco',
+                estado: 'esperando',
+                creadorName: roomPayload.creadorName,
+                ownerUid: uid || '',
+                creadaEn: roomPayload.timestamp
+            }).catch(() => {});
+        }
         guardarSesion(codigoSalaActual, miRol);
         let initialized = false;
         ref.child('estado').on('value', s => {
             const val = s.val();
             if (val !== 'conectado' || initialized) return;
             initialized = true;
+            pubRef?.onDisconnect().cancel();
+            pubRef?.remove().catch(() => {});
             ref.onDisconnect().cancel();
             ref.child('estado').onDisconnect().set('jugador_desconectado');
             entrarASalaUI(codigoSalaActual);
@@ -165,14 +207,15 @@ window.crearSalaFirebase = async function (isPublica = false) {
 window.buscarPartidaRapida = async function () {
     ocultarMenusOnline();
     if (!db) return errorConexion('❌ Sin conexión con Firebase.');
+    await ensureAuth();
     window.modoJuego = 'multiplayer';
     mostrarLobbyEspera('BUSCANDO...', true);
     try {
-        db.ref('salas').orderByChild('estado').equalTo('esperando').once('value', snap => {
+        db.ref('salas_publicas').orderByChild('estado').equalTo('esperando').once('value', snap => {
             let found = null;
             snap?.exists() && snap.forEach(c => {
                 const d = c.val();
-                if (!found && d?.publica && (!d.juego || d.juego === 'truco')) found = c.key;
+                if (!found && (!d?.juego || d.juego === 'truco')) found = c.key;
             });
             found ? unirseSalaFirebase(found, true) : crearSalaFirebase(true);
         }, () => crearSalaFirebase(true));
@@ -190,6 +233,8 @@ window.unirseSalaFirebase = async function (codigo, isPublica = false) {
     }
     ocultarMenusOnline();
     if (!db) return errorConexion('❌ Sin conexión con Firebase.');
+    const uid = await ensureAuth();
+    if (auth && !uid) return errorConexion('❌ No se pudo autenticar con Firebase.', 'Error de Auth');
     window.modoJuego = 'multiplayer';
     codigoSalaActual = window.codigoSalaActual = codigo;
     miRol = window.miRol = 'invitado';
@@ -205,7 +250,9 @@ window.unirseSalaFirebase = async function (codigo, isPublica = false) {
             return isPublica ? buscarPartidaRapida() : errorConexion('❌ Sala ocupada.', 'No disponible');
         }
         ref.child('estado').onDisconnect().set('jugador_desconectado');
-        ref.update({ estado: 'conectado', invitadoName: game.config.nombreJugador || 'Invitado' }).then(() => {
+        const joinPayload = { estado: 'conectado', invitadoName: game.config.nombreJugador || 'Invitado' };
+        if (uid) joinPayload[`miembros/${uid}`] = true;
+        ref.update(joinPayload).then(() => {
             if (rd.creadorName) {
                 game.config.nombreOponente = rd.creadorName;
                 if (game.players[1]) game.players[1].name = rd.creadorName;
@@ -822,7 +869,12 @@ window.cancelarLobbyEspera = function () {
     borrarSesionLocal();
     desbloquearSyncLocal(false);
     window.ChatManager?.habilitarChat(false, null);
-    try { if (miRol === 'creador') _roomRef()?.remove(); } catch (_) {}
+    try {
+        if (miRol === 'creador' && codigoSalaActual) {
+            db?.ref(`salas_publicas/${codigoSalaActual}`)?.remove().catch(() => {});
+            _roomRef()?.remove();
+        }
+    } catch (_) {}
     codigoSalaActual = miRol = window.codigoSalaActual = window.miRol = null;
     window.modoJuego = 'singleplayer';
     setElDisp('pantalla-inicio', 'flex');
@@ -868,6 +920,8 @@ window.checkExistingSession = async function () {
     const code = localStorage.getItem('truco_room_code');
     const role = localStorage.getItem('truco_role');
     if (!code || !role || !db) { borrarSesionLocal(); return; }
+    const uid = await ensureAuth();
+    if (auth && !uid) { borrarSesionLocal(); return; }
     try {
         const ref = db.ref('salas/' + code);
         ref.once('value', snap => {

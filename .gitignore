@@ -3,3 +3,16 @@ node_modules/
 Thumbs.db
 *.log
 __pycache__/
+
+# Security: local credentials & secrets
+.env
+.env.*
+!.env.example
+token.json
+token*.json
+client_secret*.json
+cookies.txt
+*.pem
+*.key
+serviceAccount*.json
+credentials/

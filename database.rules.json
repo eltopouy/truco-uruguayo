@@ -1,60 +1,120 @@
 {
   "rules": {
-    "salas": {
-      ".read": true,
-      ".indexOn": ["estado", "publica"],
+    "salas_publicas": {
+      ".read": "auth != null",
+      ".indexOn": ["estado", "juego"],
       "$salaId": {
-        // Cualquier cliente puede leer la información pública de la sala si conoce el código
-        ".read": true,
-        
-        // Creación y actualización de sala
-        ".write": "data.val() === null || (auth != null || newData.child('estado').exists())",
-        
-        // Validación del estado de la sala
+        ".write": "auth != null && (data.val() === null ? newData.child('ownerUid').val() === auth.uid : data.child('ownerUid').val() === auth.uid)",
+        ".validate": "newData.val() === null || (newData.hasChildren(['codigo', 'juego', 'estado', 'ownerUid']) && newData.child('ownerUid').isString() && newData.child('estado').val() === 'esperando')"
+      }
+    },
+    "salas": {
+      "$salaId": {
+        ".read": "auth != null && (!data.exists() || data.child('estado').val() === 'esperando' || data.child('ownerUid').val() === auth.uid || data.child('miembros/' + auth.uid).val() === true)",
+        ".write": "auth != null && (!data.exists() ? newData.child('ownerUid').val() === auth.uid : data.child('ownerUid').val() === auth.uid)",
+
         "estado": {
-          ".validate": "newData.isString() && (newData.val() == 'esperando' || newData.val() == 'conectado' || newData.val() == 'finalizado' || newData.val() == 'jugador_desconectado')"
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || (data.val() === 'esperando' && (newData.val() === 'conectado' || newData.val() === 'jugador_desconectado')) || (data.parent().child('miembros/' + auth.uid).val() === true && (newData.val() === 'jugador_desconectado' || newData.val() === 'finalizado' || newData.val() === 'conectado')))",
+          ".validate": "newData.isString() && (newData.val() === 'esperando' || newData.val() === 'conectado' || newData.val() === 'jugando' || newData.val() === 'finalizado' || newData.val() === 'jugador_desconectado')"
         },
-        
-        // Validación de acciones entrantes
+
+        "invitadoName": {
+          ".write": "auth != null && (data.parent().child('estado').val() === 'esperando' || data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+
+        "miembros": {
+          "$uid": {
+            ".write": "auth != null && $uid === auth.uid && (data.parent().parent().child('estado').val() === 'esperando' || data.parent().parent().child('ownerUid').val() === auth.uid || newData.val() === null)",
+            ".validate": "newData.isBoolean()"
+          }
+        },
+
+        "jugadores": {
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('estado').val() === 'esperando')"
+        },
+
         "acciones_host": {
+          ".write": "auth != null && data.parent().child('ownerUid').val() === auth.uid",
           "$accionId": {
             ".validate": "newData.hasChildren(['tipo', 'ts', 'seq']) && newData.child('seq').isNumber()"
           }
         },
+
         "acciones_in": {
+          ".write": "auth != null && (data.parent().child('miembros/' + auth.uid).val() === true || newData.parent().child('miembros/' + auth.uid).val() === true)",
           "$accionId": {
             ".validate": "newData.hasChildren(['tipo', 'ts', 'seq']) && newData.child('seq').isNumber()"
           }
         },
-        
-        // Validación de presencia (Heartbeat)
+
+        "acciones": {
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)"
+        },
+
         "presence": {
           "$player": {
+            ".write": "auth != null && (data.parent().parent().child('ownerUid').val() === auth.uid || data.parent().parent().child('miembros/' + auth.uid).val() === true)",
             ".validate": "newData.isNumber()"
           }
         },
-        
-        // Estado maestro del juego
-        "estado_maestro": {
-          ".validate": "newData.isString()"
-        },
 
-        // Chat en tiempo real de la sala
-        "chat": {
-          ".write": true,
-          "$msgId": {
-            ".validate": "newData.hasChildren(['id', 'autor', 'texto', 'timestamp']) && newData.child('texto').isString() && newData.child('texto').val().length <= 120"
+        "heartbeats": {
+          "$player": {
+            ".write": "auth != null && (data.parent().parent().child('ownerUid').val() === auth.uid || data.parent().parent().child('miembros/' + auth.uid).val() === true)",
+            ".validate": "newData.isNumber()"
           }
         },
 
-        // Indicador de escritura (typing)
-        "typing": {
-          ".write": true
+        "estado_maestro": {
+          ".write": "auth != null && data.parent().child('ownerUid').val() === auth.uid",
+          ".validate": "newData.isString()"
         },
 
-        // Señalización WebRTC para llamada de voz P2P
+        "estadoJuego": {
+          ".write": "auth != null && data.parent().child('ownerUid').val() === auth.uid"
+        },
+
+        "chat": {
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)",
+          "$msgId": {
+            ".validate": "newData.hasChildren(['id', 'texto']) && newData.child('texto').isString() && newData.child('texto').val().length <= 150"
+          }
+        },
+
+        "typing": {
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)"
+        },
+
+        "typing_creador": {
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)"
+        },
+
+        "typing_invitado": {
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)"
+        },
+
         "voz": {
-          ".write": true
+          ".write": "auth != null && (data.parent().child('ownerUid').val() === auth.uid || data.parent().child('miembros/' + auth.uid).val() === true)"
+        }
+      }
+    },
+    "uruguay_educa": {
+      "scores": {
+        "$juego": {
+          ".read": "auth != null",
+          ".indexOn": ["puntaje"],
+          "$scoreId": {
+            ".write": "auth != null && !data.exists()",
+            ".validate": "newData.hasChildren(['juego', 'puntaje', 'fecha']) && newData.child('juego').isString() && newData.child('juego').val().length <= 40 && newData.child('puntaje').isNumber()"
+          }
+        }
+      },
+      "galeria": {
+        "$id": {
+          ".read": "auth != null",
+          ".write": "auth != null && !data.exists()",
+          ".validate": "newData.hasChildren(['titulo', 'fecha', 'imagen']) && newData.child('titulo').isString() && newData.child('titulo').val().length <= 100 && newData.child('imagen').isString() && newData.child('imagen').val().length <= 2000000"
         }
       }
     }

@@ -74,7 +74,7 @@
     <link rel="preconnect" href="https://www.gstatic.com">
     <link rel="preconnect" href="https://truco-25629-default-rtdb.firebaseio.com">
     <link rel="dns-prefetch" href="https://firebase.googleapis.com">
-    <link rel="stylesheet" href="css/style.css?v=2.10.0">
+    <link rel="stylesheet" href="css/style.css?v=2.11.1">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700&display=swap" rel="stylesheet">
     <style>
         .hidden,#chat-drawer.hidden,#btn-chat-toggle.hidden,#btn-reset-zoom.hidden,#bet-pill.hidden,#last-trick-popover.hidden,#card-inspect-tip.hidden,#achievement-toast.hidden{display:none!important}
@@ -414,11 +414,11 @@
             </div>
             <div>
                 <label class="cfg-label" for="config-deck">Diseño de Baraja:</label>
-                <select id="config-deck" class="cfg-input"><option value="tatu" selected>Tatú Pixel</option><option value="clasica">Española Clásica</option></select>
+                <select id="config-deck" class="cfg-input"><option value="tatu" selected>Tatú HD</option><option value="clasica">Española Clásica HD</option></select>
             </div>
             <div>
                 <label class="cfg-label" for="config-back">Dorso de Cartas:</label>
-                <select id="config-back" class="cfg-input"><option value="tatu" selected>Tatú Tradicional</option><option value="azul">Azul Clásico</option><option value="rojo">Rojo Clásico</option></select>
+                <select id="config-back" class="cfg-input"><option value="rojo" selected>Clásico Rojo</option><option value="azul">Clásico Azul</option></select>
             </div>
         </div>
         <label class="cfg-label" for="config-felt">Tema del Paño:</label>
@@ -435,16 +435,17 @@
 
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
-    <script src="js/soundmanager.js?v=2.10.0"></script>
-    <script src="js/statsmanager.js?v=2.10.0"></script>
-    <script src="js/uimanager.js?v=2.10.0"></script>
-    <script src="js/gamestatemanager.js?v=2.10.0"></script>
-    <script src="js/firebasemanager.js?v=2.10.0"></script>
-    <script src="js/chatmanager.js?v=2.10.0"></script>
-    <script src="js/app.js?v=2.10.0"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
+    <script src="js/soundmanager.js?v=2.11.1"></script>
+    <script src="js/statsmanager.js?v=2.11.1"></script>
+    <script src="js/uimanager.js?v=2.11.1"></script>
+    <script src="js/gamestatemanager.js?v=2.11.1"></script>
+    <script src="js/firebasemanager.js?v=2.11.1"></script>
+    <script src="js/chatmanager.js?v=2.11.1"></script>
+    <script src="js/app.js?v=2.11.1"></script>
     <script>
         if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js?v=2.10.0').then(r => r.update && r.update()).catch(() => {}));
+            window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js?v=2.11.1').then(r => r.update && r.update()).catch(() => {}));
         }
     </script>
 </body>
